@@ -62,8 +62,10 @@ nashkan -rules rules.json list
 ```
 
 Earlier versions read `rules.json` in the current directory by default.
-Nashkan does not move that file. Keep using it with `-rules`, or copy it once.
-These commands do not replace rules you have already saved.
+Nashkan does not move that file, and it prints a reminder in a folder that has
+one. Keep using it with `-rules`, or copy it before you save the first domain.
+`cp -n` does not replace rules you have already saved. In that case, add the
+old domains with `nashkan add`.
 
 ```sh
 mkdir -p -m 700 "$HOME/Library/Application Support/Nashkan"

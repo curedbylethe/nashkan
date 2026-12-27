@@ -29,8 +29,14 @@ func TestStartWithoutACommand(t *testing.T) {
 	if output, err := start("/usr/bin/script", "-q", "/dev/null", os.Args[0]); err != nil || !strings.Contains(output, "Saved domains") {
 		t.Errorf("in a terminal: err = %v, output %q", err, output)
 	}
-	if output, err := start(os.Args[0]); err == nil || !strings.Contains(output, "Usage") {
-		t.Errorf("without a terminal: err = %v, output %q", err, output)
+	for _, args := range [][]string{
+		{os.Args[0]},
+		{"/usr/bin/script", "-q", "/dev/null", "/bin/sh", "-c", `"$0" </dev/null`, os.Args[0]},
+		{"/usr/bin/script", "-q", "/dev/null", "/bin/sh", "-c", `"$0" | cat; exit 2`, os.Args[0]},
+	} {
+		if output, err := start(args[0], args[1:]...); err == nil || !strings.Contains(output, "Usage") {
+			t.Errorf("%q: err = %v, output %q", args[1:], err, output)
+		}
 	}
 }
 
@@ -126,8 +132,12 @@ func TestDefaultRulesDoNotDependOnTheFolder(t *testing.T) {
 		t.Fatalf("list from another folder: %q", out)
 	}
 	t.Chdir(folder)
+	if _, info := nashkan(0, "list"); !strings.Contains(info, notice) {
+		t.Fatalf("old file ignored without a notice after the first save: %q", info)
+	}
+	t.Chdir(dir)
 	if _, info := nashkan(0, "list"); info != "" {
-		t.Fatalf("notice after the first save: %q", info)
+		t.Fatalf("notice about the file in use: %q", info)
 	}
 
 	// An explicit path never creates its directory.
@@ -169,10 +179,10 @@ func TestServeRejectsBadSetup(t *testing.T) {
 		code  int
 		info  string
 	}{
-		{path, nil, 2, "Usage of nashkan serve"},
-		{path, []string{"-interface", "lo0"}, 2, "Usage of nashkan serve"},
-		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1", "extra"}, 2, "Usage of nashkan serve"},
-		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1", "-port", "65536"}, 2, "Usage of nashkan serve"},
+		{path, nil, 2, "Usage of nashkan [-rules path] serve"},
+		{path, []string{"-interface", "lo0"}, 2, "Usage of nashkan [-rules path] serve"},
+		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1", "extra"}, 2, "Usage of nashkan [-rules path] serve"},
+		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1", "-port", "65536"}, 2, "Usage of nashkan [-rules path] serve"},
 		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1"}, 1, "not loopback"},
 		{path + ".missing", []string{"-interface", "lo0", "-resolver", "192.0.2.1"}, 1, "no such file"},
 	} {

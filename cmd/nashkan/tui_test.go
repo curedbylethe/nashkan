@@ -30,7 +30,7 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 		screen := tcell.NewSimulationScreen("")
 		app := tview.NewApplication().SetScreen(screen)
 		screen.SetSize(width, height)
-		configureRulesUI(app, store, "")
+		configureRulesUI(app, store, "startup notice")
 		drawn := make(chan string, 64)
 		app.SetAfterDrawFunc(func(screen tcell.Screen) {
 			var frame strings.Builder
@@ -84,7 +84,14 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 		return send, expect, quit
 	}
 
+	_, expect, quit := start(40, 24)
+	expect("startup notice")
+	quit()
 	cli("add", "start.example")
+	_, expect, quit = start(40, 24)
+	expect("startup notice")
+	quit()
+
 	send, expect, quit := start(40, 24)
 	expect("enabled   start.example")
 
