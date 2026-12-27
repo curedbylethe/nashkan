@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
 	"github.com/curedbylethe/nashkan/internal/domainrules"
+	"github.com/curedbylethe/nashkan/internal/proxy"
 )
 
 type rulesUI struct {
@@ -170,7 +174,7 @@ func (ui *rulesUI) update(operation domainrules.Operation, input string) bool {
 	message := fmt.Sprintf("%s is already %s.", res.Host, stateLabel(operation == domainrules.Enable))
 	if res.Changed {
 		message = updateMessage(operation, res.Host)
-		ui.reload.SetText("Browser reload required. Restart the proxy and refresh the browser setup.")
+		ui.reload.SetText(syncProxyTUIMessage(ui.store.Path, operation, res.Digest))
 		ui.layout.ResizeItem(ui.reload, 2, 0)
 	}
 	if err := ui.refresh(res.Host); err != nil {
@@ -178,4 +182,26 @@ func (ui *rulesUI) update(operation domainrules.Operation, input string) bool {
 	}
 	ui.status.SetText(message)
 	return true
+}
+
+func syncProxyTUIMessage(rulesPath string, operation domainrules.Operation, digest string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	st, err := proxy.RequestReload(ctx, rulesPath)
+	if errors.Is(err, proxy.ErrProxyNotRunning) {
+		return "No proxy running. Start nashkan serve; new window in Safari on enable."
+	}
+	if st.LastError != "" {
+		return "Proxy kept previous rules: " + st.LastError
+	}
+	if err != nil {
+		return "Could not confirm with proxy: " + err.Error()
+	}
+	if st.RulesDigest != digest {
+		return "Proxy loaded newer rules from another change. Press f to refresh."
+	}
+	if operation == domainrules.Disable || operation == domainrules.Remove {
+		return "Proxy loaded rules and closed site tunnels. New tab if cached."
+	}
+	return "Proxy loaded rules. New tab in cmux; new window in Safari."
 }

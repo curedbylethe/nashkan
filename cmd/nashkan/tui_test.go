@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/curedbylethe/nashkan/internal/domainrules"
+	"github.com/curedbylethe/nashkan/internal/proxy"
 )
 
 func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
@@ -103,7 +105,7 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 	}
 	expect("added.example")
 	send(tcell.KeyEnter, 0)
-	expect("Browser reload required")
+	expect("No proxy running")
 
 	send(tcell.KeyRune, 'd')
 	expect("added.example is disabled.")
@@ -165,4 +167,14 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 	if got := cli("list"); strings.Contains(got, longest) {
 		t.Fatal("long hostname remained saved after confirmation")
 	}
+
+	setState := startMockControl(t, path)
+	setState(proxy.Status{RulesDigest: ""}, http.StatusOK)
+	send, expect, quit = start(40, 11)
+	expect("-01.example.com")
+	send(tcell.KeyRune, 'd')
+	expect("Proxy loaded rules and closed site")
+	send(tcell.KeyRune, 'e')
+	expect("new window in Safari")
+	quit()
 }
