@@ -30,6 +30,7 @@ user can read it. Scripts can use these commands.
 ```sh
 nashkan add example.com
 nashkan list
+nashkan status
 nashkan disable example.com
 nashkan enable example.com
 nashkan remove example.com
@@ -38,10 +39,14 @@ nashkan --version
 
 Adding a domain creates an enabled rule. Enable and disable can be repeated,
 and disabled rules stay saved until removed. `list` prints one tab-separated
-hostname and state per line in hostname order. Feedback goes to standard
-error. Invalid commands and failed edits return a nonzero exit status.
-Without a command, `nashkan` opens the interactive list in a terminal. In a
-script it prints the usage and exits with status 2.
+hostname and state per line in hostname order. `status` queries the running
+proxy over a private Unix socket and prints the loaded and saved rule digests
+(`rules_digest`, `saved_digest`, `in_sync`), rule counts (`rules`, `enabled`),
+open tunnel counts (`tunnels_selected`, `tunnels_ordinary`), and `last_error`
+when the last reload failed. Feedback goes to standard error. Invalid
+commands, failed edits, and `status` when no proxy is running return a nonzero
+exit status. Without a command, `nashkan` opens the interactive list in a
+terminal. In a script it prints the usage and exits with status 2.
 
 In the list, use ↑ and ↓ to select a domain and ← and → to scroll long
 hostnames. Press `a` to add a domain, `e` to enable it, or `d` to disable it.
@@ -49,9 +54,20 @@ Press Enter to save a new domain or Esc to cancel. To remove the selected
 domain, press `r` and confirm with `y`. Press `f` to read changes saved by
 another process and `q` to quit.
 
-After saving changes, restart the proxy. For [cmux](#use-a-dedicated-cmux-browser-profile),
-update the profile URL and open a fresh tab. For [PAC browsers](#use-a-browser-that-accepts-a-pac-url),
-relaunch with the new PAC URL.
+While `nashkan serve` is running, saved changes load live without restarting
+the proxy. Each connection uses one complete rule snapshot, and the CLI and
+interface compare the loaded content digest against your save. Disabling or
+removing a domain closes its open selected tunnels; enabling a domain closes
+its open ordinary tunnels. In-setup tunnels whose route changes are canceled.
+If the rules file is missing, unreadable, or invalid, the proxy keeps the last
+good snapshot and reports the error.
+
+Nashkan reports only what the proxy has loaded, not what a browser has
+adopted. For [cmux](#use-a-dedicated-cmux-browser-profile), open a fresh tab.
+Safari users need to open a new window after enabling a site because an open
+page connected directly keeps its direct connection. For
+[PAC browsers](#use-a-browser-that-accepts-a-pac-url), restart the proxy and
+relaunch with the new PAC URL after enabling a site.
 
 ### Use another rules file
 
@@ -128,12 +144,13 @@ An unavailable selected path causes a tunnel error with the reason in the
 proxy log. If the proxy stops, new tunnels in this profile fail until you
 point it at a running proxy or clear the profile's proxy.
 
-After you add, enable, disable, or remove a domain, stop the proxy and start it
-again. Set the profile proxy to the newly printed URL. Close the
-test tabs and open fresh tabs in the same profile to exercise new connections.
-A tab reload can reuse a connection or a cached response. Clear the dedicated
-profile setting with `cmux browser profile proxy clear --profile 'Nashkan'` when
-finished.
+While `nashkan serve` runs, edits saved with the CLI, the interface, or
+another process reload automatically. You do not need to restart the proxy or
+update the profile URL. Open a fresh tab in the same profile to avoid cached
+responses. If a domain is disabled or removed, the proxy closes its open
+selected tunnels and sends later arrivals for that host over the ordinary route.
+Clear the dedicated profile setting with
+`cmux browser profile proxy clear --profile 'Nashkan'` when finished.
 
 ### Use a browser that accepts a PAC URL
 
@@ -145,11 +162,14 @@ unselected requests via `DIRECT`, which uses the normal system route.
 The PAC runs without a DNS lookup. The inline URL keeps the script available
 even when the proxy stops.
 
-Apply each edit by restarting the proxy and fully relaunching the isolated
-browser instance with the new URL. Chromium can retain a successful PAC and
-reuse open sockets. Navigation and tab reload alone do not install a new
-inline script. The installed cmux profile command configures a fixed proxy,
-so use the dedicated-profile procedure above for cmux.
+The inline `pac=` URL is printed once at startup and does not change when rules
+reload. To route a newly enabled domain in an inline PAC browser, restart
+`nashkan serve` and relaunch the isolated browser instance with the new printed
+URL. Chromium can retain a successful PAC and reuse open sockets. Navigation and
+tab reload alone do not install a new inline script. For a disabled or removed
+domain, the running proxy closes its open selected tunnels and serves late
+requests over the ordinary route. The installed cmux profile command configures
+a fixed proxy, so use the dedicated-profile procedure above for cmux.
 
 ### Verify with the VPN active
 
