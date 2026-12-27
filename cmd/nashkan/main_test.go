@@ -157,3 +157,29 @@ func TestVersion(t *testing.T) {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, &out, &info)
 	}
 }
+
+func TestServeRejectsBadSetup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		rules string
+		args  []string
+		code  int
+		info  string
+	}{
+		{path, nil, 2, "Usage of nashkan serve"},
+		{path, []string{"-interface", "lo0"}, 2, "Usage of nashkan serve"},
+		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1", "extra"}, 2, "Usage of nashkan serve"},
+		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1", "-port", "65536"}, 2, "Usage of nashkan serve"},
+		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1"}, 1, "not loopback"},
+		{path + ".missing", []string{"-interface", "lo0", "-resolver", "192.0.2.1"}, 1, "no such file"},
+	} {
+		var out, info bytes.Buffer
+		code := run(append([]string{"-rules", step.rules, "serve"}, step.args...), &out, &info)
+		if code != step.code || out.Len() != 0 || !strings.Contains(info.String(), step.info) {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", step.args, code, &out, &info)
+		}
+	}
+}

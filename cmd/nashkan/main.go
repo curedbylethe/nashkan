@@ -12,6 +12,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/curedbylethe/nashkan/internal/domainrules"
+	"github.com/curedbylethe/nashkan/internal/proxy"
 )
 
 const browserApply = "Browser reload required. Restart the browser proxy, then update the cmux profile and open a fresh tab, or relaunch your PAC-enabled browser with the new PAC URL."
@@ -29,6 +30,7 @@ func run(args []string, out, errOut io.Writer) int {
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
+		fmt.Fprintln(errOut, "       nashkan [-rules path] serve -interface NAME -resolver IP [-port N]")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -81,6 +83,23 @@ func run(args []string, out, errOut io.Writer) int {
 			return 2
 		}
 		err = runTUI(store, notice)
+	case "serve":
+		serve := flag.NewFlagSet("nashkan serve", flag.ContinueOnError)
+		serve.SetOutput(errOut)
+		interfaceName := serve.String("interface", "", "Physical interface for enabled domains, for example en0")
+		resolver := serve.String("resolver", "", "IP address of the physical network's DNS resolver")
+		port := serve.Uint("port", 0, "Loopback port (0 chooses a free port)")
+		if err := serve.Parse(flags.Args()[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		if serve.NArg() != 0 || *interfaceName == "" || *resolver == "" || *port > 65535 {
+			serve.Usage()
+			return 2
+		}
+		err = proxy.Serve(out, *path, *interfaceName, *resolver, uint16(*port))
 	case domainrules.Add, domainrules.Remove, domainrules.Enable, domainrules.Disable:
 		if flags.NArg() != 2 {
 			flags.Usage()
