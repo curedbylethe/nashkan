@@ -55,13 +55,14 @@ func Serve(out io.Writer, rulesPath, interfaceName, resolverIP string, port uint
 	server := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second,
 		MaxHeaderBytes:    16 << 10,
-		Handler: &proxy{
-			rules: rules,
-			selected: upstream{label: "selected interface=" + iface.Name,
+		Handler: newProxy(
+			rulesPath,
+			rules,
+			upstream{label: "selected interface=" + iface.Name,
 				resolve: resolver.LookupNetIP, dial: direct.DialContext},
-			ordinary: upstream{label: "ordinary",
+			upstream{label: "ordinary",
 				resolve: net.DefaultResolver.LookupNetIP, dial: ordinary.DialContext},
-		},
+		),
 	}
 
 	fmt.Fprintf(out, "proxy=http://%s\n", listener.Addr())
