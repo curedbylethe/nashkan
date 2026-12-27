@@ -161,6 +161,7 @@ type proxy struct {
 	ordinary  upstream
 
 	reloadMu sync.Mutex
+	onRules  func(hostRules) error
 
 	mu            sync.Mutex
 	snapshot      *ruleSnapshot
@@ -286,6 +287,11 @@ func (p *proxy) reload() (Status, error) {
 	changed, closed, hadError, digest := p.applyRules(rules)
 	if changed {
 		log.Printf("rules reloaded digest=%s closed_tunnels=%d", digest, closed)
+		if p.onRules != nil {
+			if err := p.onRules(rules); err != nil {
+				return p.status(), err
+			}
+		}
 	} else if hadError {
 		log.Printf("rules reload recovered digest=%s", digest)
 	}

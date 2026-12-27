@@ -145,21 +145,45 @@ func Serve(out io.Writer, rulesPath, interfaceName, resolverIP string, port uint
 
 // ServeContext runs Serve until ctx is canceled or either listener fails.
 func ServeContext(ctx context.Context, out io.Writer, rulesPath, interfaceName, resolverIP string, port uint16) error {
-	if _, err := domainrules.Read(rulesPath); err != nil {
-		return err
-	}
-	iface, err := net.InterfaceByName(interfaceName)
+	ls, err := startConfiguredServer(ctx, out, rulesPath, interfaceName, resolverIP, port)
 	if err != nil {
 		return err
 	}
+	defer ls.Close()
+	return ls.wait(ctx, nil)
+}
+
+// ServeSystemContext supplies checked PAC URLs to the system proxy publisher.
+func ServeSystemContext(ctx context.Context, rulesPath, interfaceName, resolverIP string, port uint16, publish func(string) error) error {
+	ls, err := startConfiguredServer(ctx, nil, rulesPath, interfaceName, resolverIP, port)
+	if err != nil {
+		return err
+	}
+	defer ls.Close()
+	pac, err := startPAC()
+	if err != nil {
+		return err
+	}
+	defer pac.close()
+	return ls.servePAC(ctx, pac, publish)
+}
+
+func startConfiguredServer(ctx context.Context, out io.Writer, rulesPath, interfaceName, resolverIP string, port uint16) (*liveServer, error) {
+	if _, err := domainrules.Read(rulesPath); err != nil {
+		return nil, err
+	}
+	iface, err := net.InterfaceByName(interfaceName)
+	if err != nil {
+		return nil, err
+	}
 	if iface.Flags&net.FlagLoopback != 0 {
-		return errors.New("choose a physical interface, not loopback")
+		return nil, errors.New("choose a physical interface, not loopback")
 	}
 	dnsIP, err := netip.ParseAddr(resolverIP)
 	if err != nil || dnsIP.IsUnspecified() || dnsIP.IsLoopback() || dnsIP.IsMulticast() ||
 		(dnsIP.IsLinkLocalUnicast() && dnsIP.Zone() != iface.Name) ||
 		(dnsIP.Zone() != "" && dnsIP.Zone() != iface.Name) {
-		return errors.New("provide the physical network's DNS resolver as an IP address (with the interface zone for link-local IPv6)")
+		return nil, errors.New("provide the physical network's DNS resolver as an IP address (with the interface zone for link-local IPv6)")
 	}
 
 	direct := net.Dialer{Timeout: 2 * time.Second, Control: bindInterface(iface.Index)}
@@ -175,7 +199,7 @@ func ServeContext(ctx context.Context, out io.Writer, rulesPath, interfaceName, 
 		},
 	}
 
-	ls, err := startServer(ctx, serverConfig{
+	return startServer(ctx, serverConfig{
 		out:       out,
 		rulesPath: rulesPath,
 		port:      port,
@@ -184,12 +208,77 @@ func ServeContext(ctx context.Context, out io.Writer, rulesPath, interfaceName, 
 		ordinary: upstream{label: "ordinary",
 			resolve: net.DefaultResolver.LookupNetIP, dial: ordinary.DialContext},
 	})
+}
+
+func (ls *liveServer) servePAC(ctx context.Context, pac *pacServer, publish func(string) error) error {
+	fail := make(chan error, 1)
+	p := ls.proxy
+	p.reloadMu.Lock()
+	var failed error
+	check := func() error {
+		if failed != nil {
+			return failed
+		}
+		pacURL, err := pac.check(ctx)
+		if err == nil {
+			err = publish(pacURL)
+		}
+		if err != nil {
+			failed = err
+			pac.close()
+			fail <- err
+		}
+		return err
+	}
+	p.onRules = func(rules hostRules) error {
+		pac.replace(rules.pacScript(ls.Addr()))
+		return check()
+	}
+	err := p.onRules(p.snapshot.rules)
+	p.reloadMu.Unlock()
+	defer func() {
+		p.reloadMu.Lock()
+		p.onRules = nil
+		p.reloadMu.Unlock()
+	}()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = ls.Close() }()
 
+	// The publisher withdraws if these checks stop arriving.
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	done := make(chan struct{})
+	stop := make(chan struct{})
+	defer func() {
+		close(stop)
+		<-done
+	}()
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				p.reloadMu.Lock()
+				err := check()
+				p.reloadMu.Unlock()
+				if err != nil {
+					return
+				}
+			}
+		}
+	}()
+	return ls.wait(ctx, fail)
+}
+
+func (ls *liveServer) wait(ctx context.Context, pacErr <-chan error) error {
 	select {
+	case err := <-pacErr:
+		return err
 	case <-ctx.Done():
 		return nil
 	case err := <-ls.serveErr:
