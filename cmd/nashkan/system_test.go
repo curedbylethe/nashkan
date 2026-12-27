@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -68,5 +69,18 @@ func TestPublisherValidatesAndStopsOnConflict(t *testing.T) {
 				t.Fatal("publisher accepted invalid input")
 			}
 		})
+	}
+}
+
+func TestWorkerCancelsWhenPublisherDiesBetweenChecks(t *testing.T) {
+	parent, worker := net.Pipe()
+	defer worker.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = readPublisher(ctx, worker, cancel)
+	_ = parent.Close()
+	<-ctx.Done()
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("worker kept running after the publisher disconnected: %v", ctx.Err())
 	}
 }

@@ -755,6 +755,9 @@ func TestLivePACReloadAndSelfCheckFailure(t *testing.T) {
 	}
 	published := make(chan publication, 8)
 	stopped := make(chan error, 1)
+	publisher, worker := net.Pipe()
+	defer publisher.Close()
+	defer worker.Close()
 	go func() {
 		stopped <- ls.servePAC(ctx, pac, func(url string) error {
 			select {
@@ -763,7 +766,7 @@ func TestLivePACReloadAndSelfCheckFailure(t *testing.T) {
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-		})
+		}, func() { _ = worker.Close() })
 	}()
 	next := func() publication {
 		t.Helper()
@@ -807,6 +810,10 @@ func TestLivePACReloadAndSelfCheckFailure(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("proxy did not stop after failed PAC self-check")
+	}
+	_ = publisher.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := publisher.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("failed self-check did not disconnect the publisher: %v", err)
 	}
 	if conn, err := net.DialTimeout("tcp4", pac.listener.Addr().String(), 200*time.Millisecond); err == nil {
 		_ = conn.Close()
