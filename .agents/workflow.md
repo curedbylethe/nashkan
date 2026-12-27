@@ -5,8 +5,8 @@
 ## Verification
 
 - For Go code changes, run `go test -race -count=1 ./...`, `go vet ./...`,
-  and `go build ./...` on macOS (or build both binaries with the commands in
-  README.md under "Manage saved domains" and "Split browser HTTPS by hostname").
+  and `go build ./...` on macOS. Set `HOME` to a temporary folder when a manual
+  check saves rules without `-rules`.
 - For egress probe code changes, build on macOS and check the CLI help using
   the commands in README.md under "Test physical-interface egress".
 - For changes to routing or egress behavior, also run the README's paired
@@ -18,7 +18,7 @@
 ## Docs
 
 - Prose feedback: Vale, Engentic baseline
-- Update README.md when probe, browser-proxy, or domain-manager invocation,
+- Update README.md when probe or `nashkan` invocation,
   flags, or result interpretation change.
 - Redact public source IPs and VPN profile details in shared measurements.
 
