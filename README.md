@@ -65,7 +65,7 @@ Earlier versions read `rules.json` in the current directory by default.
 Nashkan does not move that file, and it prints a reminder in a folder that has
 one. Keep using it with `-rules`, or copy it before you save the first domain.
 `cp -n` does not replace rules you have already saved. In that case, add the
-old domains with `nashkan add`.
+old domains with `nashkan add`. Delete the old file to stop the reminder.
 
 ```sh
 mkdir -p -m 700 "$HOME/Library/Application Support/Nashkan"
