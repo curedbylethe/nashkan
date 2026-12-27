@@ -181,3 +181,50 @@ func TestDigestAndUpdateResult(t *testing.T) {
 		t.Fatalf("unexpected digest transitions: %v", seen)
 	}
 }
+
+func TestResolvePathAnchorsRelativePaths(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	fileA := filepath.Join(dirA, "rules.json")
+	fileB := filepath.Join(dirB, "rules.json")
+	if err := os.WriteFile(fileA, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fileB, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dirA)
+	relA, err := ResolvePath("rules.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	absA, err := ResolvePath(fileA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(relA) || relA != absA {
+		t.Fatalf("dirA relative = %q, absolute = %q", relA, absA)
+	}
+
+	t.Chdir(dirB)
+	relB, err := ResolvePath("rules.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if relA == relB {
+		t.Fatalf("different directories resolved to same path %q", relA)
+	}
+
+	// Non-existent relative leaf resolves against cwd, not a bare filename.
+	missingRel, err := ResolvePath("new-rules.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingAbs, err := ResolvePath(filepath.Join(dirB, "new-rules.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(missingRel) || missingRel != missingAbs {
+		t.Fatalf("missing relative = %q, absolute = %q", missingRel, missingAbs)
+	}
+}
