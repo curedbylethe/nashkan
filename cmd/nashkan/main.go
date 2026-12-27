@@ -41,8 +41,8 @@ func run(args []string, out, errOut io.Writer) int {
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui|status]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
-		fmt.Fprintln(errOut, "       nashkan [-rules path] serve -interface NAME -resolver IP [-port N]")
-		fmt.Fprintln(errOut, "       sudo nashkan [-rules path] system -interface NAME -resolver IP [-port N]")
+		fmt.Fprintln(errOut, "       nashkan [-rules path] serve [-interface NAME] [-resolver IP] [-port N]")
+		fmt.Fprintln(errOut, "       sudo nashkan [-rules path] system [-interface NAME] [-resolver IP] [-port N]")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -104,8 +104,8 @@ func run(args []string, out, errOut io.Writer) int {
 	case "serve", "system":
 		serve := flag.NewFlagSet("nashkan [-rules path] "+command, flag.ContinueOnError)
 		serve.SetOutput(errOut)
-		interfaceName := serve.String("interface", "", "Physical interface for enabled domains, for example en0")
-		resolver := serve.String("resolver", "", "IP address of the physical network's DNS resolver")
+		interfaceName := serve.String("interface", "", "Physical interface for enabled domains (default: found automatically)")
+		resolver := serve.String("resolver", "", "IP address of the physical network's DNS resolver (default: found automatically)")
 		port := serve.Uint("port", 0, "Loopback port (0 chooses a free port)")
 		if err := serve.Parse(flags.Args()[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
@@ -113,7 +113,10 @@ func run(args []string, out, errOut io.Writer) int {
 			}
 			return 2
 		}
-		if serve.NArg() != 0 || *interfaceName == "" || *resolver == "" || *port > 65535 {
+		// An empty value is usually an unset shell variable, not a request for discovery.
+		emptyFlag := false
+		serve.Visit(func(f *flag.Flag) { emptyFlag = emptyFlag || f.Value.String() == "" })
+		if serve.NArg() != 0 || emptyFlag || *port > 65535 {
 			serve.Usage()
 			return 2
 		}
@@ -212,6 +215,16 @@ func printStatus(store domainrules.Store, out io.Writer) error {
 		st.RulesDigest, savedDigest, inSync, st.RuleCount, st.EnabledCount, st.SelectedTunnels, st.OrdinaryTunnels,
 	); err != nil {
 		return err
+	}
+	if st.Network != "" {
+		if _, err := fmt.Fprintf(out, "network=%s\n", st.Network); err != nil {
+			return err
+		}
+	}
+	if st.NetworkError != "" {
+		if _, err := fmt.Fprintf(out, "network_error=%s\n", st.NetworkError); err != nil {
+			return err
+		}
 	}
 	if st.LastError != "" {
 		if _, err := fmt.Fprintf(out, "last_error=%s\n", st.LastError); err != nil {
