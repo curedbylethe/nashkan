@@ -44,3 +44,40 @@ func TestInvalidFileIsPreserved(t *testing.T) {
 		t.Fatalf("rules = %q, err = %v", got, err)
 	}
 }
+
+func TestPathAliasesUseTheSameLock(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	sub := filepath.Join(real, "sub")
+	if err := os.MkdirAll(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "linked")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(real, "rules.json")
+	// Preserve the traversal through the symlink before ".." is resolved.
+	alias := Store{Path: link + "/../rules.json"}
+	if _, _, err := alias.Update(Add, "alias.example"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(real, ".rules.json.lock")); err != nil {
+		t.Fatalf("alias did not use the canonical lock: %v", err)
+	}
+
+	leaf := filepath.Join(root, "linked-rules.json")
+	if err := os.Symlink(path, leaf); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := (Store{Path: leaf}).Update(Add, "linked.example"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(leaf); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("rule file symlink was replaced or lost: %v, %v", info, err)
+	}
+	entries, err := (Store{Path: path}).List()
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("canonical store sees %v, err = %v", entries, err)
+	}
+}
