@@ -81,9 +81,12 @@ func choose(store records, iface string, needResolver bool) (Path, error) {
 		if rank < 0 {
 			rank = len(order)
 		}
-		// macOS demotes a service with the rank Last, Never or Scoped.
-		if demoted := store.text("State:/Network/Service/"+id, "PrimaryRank"); demoted != "" && demoted != "First" {
-			rank += len(order) + 1
+		// macOS demotes a service with the rank Last, Never or Scoped in either record.
+		for _, domain := range []string{"Setup:", "State:"} {
+			if value := store.text(domain+"/Network/Service/"+id, "PrimaryRank"); value != "" && value != "First" {
+				rank += len(order) + 1
+				break
+			}
 		}
 		candidates = append(candidates, candidate{id, rank, path})
 	}
