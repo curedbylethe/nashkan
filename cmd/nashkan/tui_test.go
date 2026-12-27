@@ -25,10 +25,11 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 		return out.String()
 	}
 
-	start := func() (func(tcell.Key, rune), func(string), func()) {
+	start := func(width, height int) (func(tcell.Key, rune), func(string), func()) {
 		t.Helper()
 		screen := tcell.NewSimulationScreen("")
 		app := tview.NewApplication().SetScreen(screen)
+		screen.SetSize(width, height)
 		configureRulesUI(app, store)
 		drawn := make(chan string, 64)
 		app.SetAfterDrawFunc(func(screen tcell.Screen) {
@@ -84,7 +85,7 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 	}
 
 	cli("add", "start.example")
-	send, expect, quit := start()
+	send, expect, quit := start(40, 24)
 	expect("enabled   start.example")
 
 	send(tcell.KeyRune, 'a')
@@ -93,6 +94,7 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 	for _, character := range "added.example" {
 		send(tcell.KeyRune, character)
 	}
+	expect("added.example")
 	send(tcell.KeyEnter, 0)
 	expect("Browser reload required")
 
@@ -121,10 +123,12 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 		t.Fatalf("CLI saw %q after removal", got)
 	}
 
-	send, expect, quit = start()
+	send, expect, quit = start(80, 11)
 	expect("disabled  added.example")
 	cli("enable", "added.example")
 	send(tcell.KeyRune, 'f')
 	expect("enabled   added.example")
+	send(tcell.KeyRune, 'd')
+	expect("disabled  added.example")
 	quit()
 }

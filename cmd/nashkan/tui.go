@@ -34,7 +34,7 @@ func configureRulesUI(app *tview.Application, store domainrules.Store) {
 		pages:  tview.NewPages(),
 		layout: tview.NewFlex().SetDirection(tview.FlexRow),
 		list:   tview.NewList().ShowSecondaryText(false),
-		input:  tview.NewInputField().SetLabel("Add domain (Enter to save, Esc to cancel) "),
+		input:  tview.NewInputField().SetLabel("Domain (Enter/Esc) "),
 		status: tview.NewTextView(),
 		reload: tview.NewTextView(),
 	}
@@ -162,8 +162,8 @@ func (ui *rulesUI) update(operation domainrules.Operation, input string) bool {
 	message := fmt.Sprintf("%s is already %s.", host, stateLabel(operation == domainrules.Enable))
 	if changed {
 		message = updateMessage(operation, host)
-		ui.reload.SetText(browserApply)
-		ui.layout.ResizeItem(ui.reload, 4, 0)
+		ui.reload.SetText("Browser reload required. Restart the proxy and refresh the browser setup.")
+		ui.layout.ResizeItem(ui.reload, 2, 0)
 	}
 	if err := ui.refresh(host); err != nil {
 		message += " Refresh failed. Press f to retry. " + err.Error()
