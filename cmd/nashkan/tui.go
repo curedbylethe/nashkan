@@ -12,13 +12,13 @@ import (
 type rulesUI struct {
 	app     *tview.Application
 	store   domainrules.Store
-	pages   *tview.Pages
 	layout  *tview.Flex
 	list    *tview.List
 	input   *tview.InputField
 	status  *tview.TextView
 	reload  *tview.TextView
 	entries []domainrules.Entry
+	removal string
 }
 
 func runTUI(store domainrules.Store) error {
@@ -31,7 +31,6 @@ func configureRulesUI(app *tview.Application, store domainrules.Store) {
 	ui := &rulesUI{
 		app:    app,
 		store:  store,
-		pages:  tview.NewPages(),
 		layout: tview.NewFlex().SetDirection(tview.FlexRow),
 		list:   tview.NewList().ShowSecondaryText(false),
 		input:  tview.NewInputField().SetLabel("Domain (Enter/Esc) "),
@@ -40,20 +39,22 @@ func configureRulesUI(app *tview.Application, store domainrules.Store) {
 	}
 	ui.list.SetBorder(true).SetTitle(" Saved domains ")
 	ui.list.SetInputCapture(ui.handleListKey)
+	ui.list.SetChangedFunc(func(_ int, _, host string, _ rune) {
+		ui.status.SetText("Selected " + host)
+	})
 	ui.input.SetDoneFunc(ui.finishAdd)
-	keys := tview.NewTextView().SetText("↑/↓ Move   a Add   e Enable   d Disable   r Remove   f Refresh   q Quit")
+	keys := tview.NewTextView().SetText("↑/↓ Select  ←/→ Pan  a Add  r Remove\ne Enable  d Disable  f Refresh  q Quit")
 	ui.layout.AddItem(ui.list, 0, 1, true).
 		AddItem(keys, 2, 0, false).
 		AddItem(ui.input, 0, 0, false).
 		AddItem(ui.status, 3, 0, false).
 		AddItem(ui.reload, 0, 0, false)
-	ui.pages.AddPage("rules", ui.layout, true, true)
 	if err := ui.refresh(""); err != nil {
 		ui.status.SetText(err.Error())
 	} else if len(ui.entries) == 0 {
 		ui.status.SetText("No domains saved. Press a to add one.")
 	}
-	app.SetRoot(ui.pages, true).SetFocus(ui.list)
+	app.SetRoot(ui.layout, true).SetFocus(ui.list)
 }
 
 func (ui *rulesUI) refresh(preferredHost string) error {
@@ -69,7 +70,7 @@ func (ui *rulesUI) refresh(preferredHost string) error {
 	ui.list.Clear()
 	selected := min(max(previous, 0), len(entries)-1)
 	for index, entry := range entries {
-		ui.list.AddItem(fmt.Sprintf("%-8s  %s", stateLabel(entry.Enabled), entry.Host), "", 0, nil)
+		ui.list.AddItem(fmt.Sprintf("%-8s  %s", stateLabel(entry.Enabled), entry.Host), entry.Host, 0, nil)
 		if entry.Host == preferredHost {
 			selected = index
 		}
@@ -81,6 +82,9 @@ func (ui *rulesUI) refresh(preferredHost string) error {
 }
 
 func (ui *rulesUI) handleListKey(event *tcell.EventKey) *tcell.EventKey {
+	if ui.removal != "" {
+		return ui.handleRemovalKey(event)
+	}
 	if event.Key() != tcell.KeyRune {
 		return event
 	}
@@ -111,7 +115,8 @@ func (ui *rulesUI) handleListKey(event *tcell.EventKey) *tcell.EventKey {
 		case 'd':
 			ui.update(domainrules.Disable, host)
 		case 'r':
-			ui.confirmRemove(host)
+			ui.removal = host
+			ui.status.SetText("y Remove  Esc Cancel\n" + host)
 		}
 	default:
 		return event
@@ -134,21 +139,21 @@ func (ui *rulesUI) finishAdd(key tcell.Key) {
 	ui.app.SetFocus(ui.list)
 }
 
-func (ui *rulesUI) confirmRemove(host string) {
-	modal := tview.NewModal().
-		SetText(fmt.Sprintf("Remove %s?", host)).
-		AddButtons([]string{"Cancel", "Remove"})
-	modal.SetDoneFunc(func(button int, _ string) {
-		ui.pages.RemovePage("remove")
-		ui.app.SetFocus(ui.list)
-		if button == 1 {
+func (ui *rulesUI) handleRemovalKey(event *tcell.EventKey) *tcell.EventKey {
+	switch event.Key() {
+	case tcell.KeyLeft, tcell.KeyRight:
+		return event
+	case tcell.KeyEscape, tcell.KeyEnter:
+		ui.removal = ""
+		ui.status.SetText("Removal canceled.")
+	case tcell.KeyRune:
+		if event.Rune() == 'y' {
+			host := ui.removal
+			ui.removal = ""
 			ui.update(domainrules.Remove, host)
-		} else {
-			ui.status.SetText("Removal canceled.")
 		}
-	})
-	ui.pages.AddPage("remove", modal, true, true)
-	ui.app.SetFocus(modal)
+	}
+	return nil
 }
 
 // update reports whether the operation succeeded, so the add prompt can stay

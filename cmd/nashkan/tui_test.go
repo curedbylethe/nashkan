@@ -110,13 +110,12 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 
 	send(tcell.KeyDown, 0)
 	send(tcell.KeyRune, 'r')
-	expect("Remove start.example?")
+	expect("y Remove  Esc Cancel")
 	send(tcell.KeyEnter, 0)
 	expect("Removal canceled.")
 	send(tcell.KeyRune, 'r')
-	expect("Remove start.example?")
-	send(tcell.KeyRight, 0)
-	send(tcell.KeyEnter, 0)
+	expect("y Remove  Esc Cancel")
+	send(tcell.KeyRune, 'y')
 	expect("Removed start.example.")
 	quit()
 	if got := cli("list"); got != "added.example\tdisabled\n" {
@@ -131,4 +130,32 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 	send(tcell.KeyRune, 'd')
 	expect("disabled  added.example")
 	quit()
+
+	cli("remove", "added.example")
+	cli("add", "payments-api-production-edge-01.example.com")
+	cli("add", "payments-api-production-edge-02.example.com")
+	send, expect, quit = start(40, 11)
+	expect("-01.example.com")
+	send(tcell.KeyDown, 0)
+	expect("-02.example.com")
+	send(tcell.KeyRune, 'd')
+	expect("is disabled.")
+	quit()
+	if got := cli("list"); got != "payments-api-production-edge-01.example.com\tenabled\npayments-api-production-edge-02.example.com\tdisabled\n" {
+		t.Fatalf("CLI saw %q after editing a long hostname", got)
+	}
+
+	longest := strings.Repeat(strings.Repeat("x", 60)+".", 4) + "example"
+	cli("add", longest)
+	send, expect, quit = start(40, 11)
+	expect("-01.example.com")
+	send(tcell.KeyEnd, 0)
+	send(tcell.KeyRune, 'r')
+	expect("y Remove  Esc Cancel")
+	send(tcell.KeyRune, 'y')
+	expect("Removed")
+	quit()
+	if got := cli("list"); strings.Contains(got, longest) {
+		t.Fatal("long hostname remained saved after confirmation")
+	}
 }

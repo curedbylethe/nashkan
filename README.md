@@ -68,10 +68,11 @@ Open the interactive list in a terminal to manage the same file.
 /tmp/nashkan -rules rules.json tui
 ```
 
-Use ↑ and ↓ to select a domain, `a` to add one, `e` to enable it, `d` to
-disable it, and `r` to confirm removal. Enter saves a new domain and Esc
-cancels the prompt. Press `f` to read changes saved by another process and
-`q` to quit.
+Use ↑ and ↓ to select a domain and ← and → to scroll long hostnames. Press
+`a` to add a domain, `e` to enable it, or `d` to disable it. Press Enter to
+save a new domain or Esc to cancel. To remove the selected domain, press
+`r` and confirm with `y`. Press `f` to read changes saved by another process
+and `q` to quit.
 
 After saving changes, restart the proxy. For [cmux](#use-a-dedicated-cmux-browser-profile),
 update the profile URL and open a fresh tab. For [PAC browsers](#use-a-browser-that-accepts-a-pac-url),
