@@ -379,22 +379,13 @@ func TestLiveRulesRejectNonRegularFile(t *testing.T) {
 }
 
 func TestControlClientRejectsSymlinkDirectory(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "nashkan-test-")
-	if err != nil {
+	dir := filepath.Join(t.TempDir(), "control")
+	if err := os.Symlink(t.TempDir(), dir); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	t.Setenv("TMPDIR", dir)
-	rulesPath := filepath.Join(dir, "rules.json")
-	sockPath, err := ControlSocketPath(rulesPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(t.TempDir(), filepath.Dir(sockPath)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := QueryStatus(context.Background(), rulesPath); err == nil || !strings.Contains(err.Error(), "must be a real directory") {
-		t.Fatalf("QueryStatus error = %v, want invalid control directory", err)
+	sockPath := filepath.Join(dir, "test.sock")
+	if _, err := requestControl(context.Background(), sockPath, http.MethodGet, "/status"); err == nil || !strings.Contains(err.Error(), "must be a real directory") {
+		t.Fatalf("control request error = %v, want invalid control directory", err)
 	}
 }
 
@@ -645,7 +636,38 @@ func TestLiveNoLeakedTunnelsOrGoroutines(t *testing.T) {
 	}, fmt.Sprintf("goroutines leaked: base=%d now=%d", baseGoroutines, runtime.NumGoroutine()))
 }
 
+func TestControlSocketAcrossTemporaryDirectories(t *testing.T) {
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rulesPath, []byte(`{"site.test":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	serverTemp, err := os.MkdirTemp("/tmp", "nashkan-server-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(serverTemp) })
+	t.Setenv("TMPDIR", serverTemp)
+	ls := startTestLiveServer(t, rulesPath, upstream{}, upstream{})
+
+	t.Setenv("TMPDIR", "/tmp")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	status, err := QueryStatus(ctx, rulesPath)
+	if err != nil || status.RulesDigest != ls.Status().RulesDigest {
+		t.Fatalf("status across temporary directories = %+v, %v", status, err)
+	}
+	update, err := (domainrules.Store{Path: rulesPath}).Update(domainrules.Disable, "site.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err = RequestReload(ctx, rulesPath)
+	if err != nil || status.RulesDigest != update.Digest {
+		t.Fatalf("reload across temporary directories = %+v, %v", status, err)
+	}
+}
+
 func TestControlSocketPathStaysShortForDeepPaths(t *testing.T) {
+	const maxUnixSocketPath = 100
 	deepDir := filepath.Join(t.TempDir(), strings.Repeat("nested-dir-", 10))
 	if err := os.MkdirAll(deepDir, 0700); err != nil {
 		t.Fatal(err)
@@ -670,17 +692,6 @@ func TestControlSocketPathStaysShortForDeepPaths(t *testing.T) {
 		t.Fatalf("QueryStatus on deep path failed: %v", err)
 	}
 	_ = ls
-
-	t.Run("long temporary directory", func(t *testing.T) {
-		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), strings.Repeat("t", maxUnixSocketPath)))
-		sockPath, err := ControlSocketPath(rulesPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.HasPrefix(sockPath, "/tmp/nashkan-") || len(sockPath) > maxUnixSocketPath {
-			t.Fatalf("expected short fallback socket path, got %q", sockPath)
-		}
-	})
 }
 
 func TestControlSocketPathRelativeAndDifferentDirectories(t *testing.T) {
