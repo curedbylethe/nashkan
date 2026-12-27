@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"golang.org/x/term"
+
 	"github.com/curedbylethe/nashkan/internal/domainrules"
 )
 
@@ -23,7 +25,7 @@ func run(args []string, out, errOut io.Writer) int {
 	defaultPath, pathErr := defaultRulesPath()
 	path := flags.String("rules", defaultPath, "Path to the rules file")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] {list|tui}")
+		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
 		flags.PrintDefaults()
 	}
@@ -37,7 +39,11 @@ func run(args []string, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "nashkan: find the default rules file: %v (use -rules to select one)\n", pathErr)
 		return 1
 	}
-	if flags.NArg() == 0 || *path == "" {
+	command := flags.Arg(0)
+	if command == "" && flags.NArg() == 0 && interactive(out) {
+		command = "tui"
+	}
+	if command == "" || *path == "" {
 		flags.Usage()
 		return 2
 	}
@@ -50,7 +56,6 @@ func run(args []string, out, errOut io.Writer) int {
 	if notice != "" {
 		fmt.Fprintf(errOut, "%s\nRules are now saved in %s.\n", notice, defaultPath)
 	}
-	command := flags.Arg(0)
 	var err error
 	switch domainrules.Operation(command) {
 	case "list":
@@ -60,7 +65,7 @@ func run(args []string, out, errOut io.Writer) int {
 		}
 		err = list(store, out)
 	case "tui":
-		if flags.NArg() != 1 {
+		if flags.NArg() > 1 {
 			flags.Usage()
 			return 2
 		}
@@ -91,6 +96,11 @@ func run(args []string, out, errOut io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func interactive(out io.Writer) bool {
+	file, ok := out.(*os.File)
+	return ok && term.IsTerminal(int(file.Fd())) && term.IsTerminal(int(os.Stdin.Fd()))
 }
 
 // defaultRulesPath is the same file for every working directory.
