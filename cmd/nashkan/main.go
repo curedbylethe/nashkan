@@ -131,7 +131,7 @@ func run(args []string, out, errOut io.Writer) int {
 			return 2
 		}
 		if command == "setup" {
-			err = runSetup(*path, errOut)
+			err = runSetup(store, errOut)
 		} else {
 			err = runUninstall(*path, deleteRules, errOut)
 		}
@@ -245,6 +245,10 @@ func printStatus(store domainrules.Store, out io.Writer) error {
 			state, advice = proxy.StateSaved, "macOS starts the background service again within about 10 seconds; if this message stays, run nashkan setup"
 		}
 		if _, err := fmt.Fprintf(out, "state=%s\n", state); err != nil {
+			return err
+		}
+		// The service cannot start with a rules file that it cannot read.
+		if _, err := store.List(); err != nil {
 			return err
 		}
 		return fmt.Errorf("no running proxy found; %s", advice)

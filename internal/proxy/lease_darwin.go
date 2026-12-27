@@ -23,14 +23,17 @@ import (
 // setup then asks for the administrator password.
 //
 // A connection starts with one byte, the agent's version, that carries the
-// agent's listening socket. The helper answers every request with a leaseReply.
-// Every version must keep that byte and the version field in the reply.
+// agent's listening socket. The helper greets with a leaseReply and then answers
+// every request with another one. Every version must keep that byte and the
+// version field in the greeting.
 const HelperVersion = 1
 
 const (
 	leaseInterval = time.Second
 	// leaseTimeout bounds how long an entry outlives an agent that stops answering.
 	leaseTimeout = 4 * time.Second
+	// greetTimeout is short, because rule changes wait while the agent connects.
+	greetTimeout = 500 * time.Millisecond
 	probeTimeout = time.Second
 	maxHosts     = 5000
 	maxRequest   = 2 << 20 // more than maxHosts names of the greatest length
@@ -102,10 +105,16 @@ func serveLease(conn *net.UnixConn, uid uint32, pub Publisher) error {
 		return refuse(err)
 	}
 
+	// This fails if the agent gave up before the helper started, so it publishes nothing.
+	if err := output.Encode(leaseReply{Version: HelperVersion}); err != nil {
+		return err
+	}
+
 	var (
-		hosts hostRules
-		stale bool
-		pac   *pacServer
+		hosts    hostRules
+		hostsErr error
+		stale    bool
+		pac      *pacServer
 	)
 	withdraw := func() {
 		pub.Withdraw()
@@ -116,6 +125,9 @@ func serveLease(conn *net.UnixConn, uid uint32, pub Publisher) error {
 	}
 	defer withdraw()
 	apply := func() error {
+		if hostsErr != nil {
+			return hostsErr
+		}
 		if len(hosts) == 0 {
 			return errors.New("no site is enabled")
 		}
@@ -140,7 +152,7 @@ func serveLease(conn *net.UnixConn, uid uint32, pub Publisher) error {
 		return pub.Publish(pacURL)
 	}
 
-	limited := &io.LimitedReader{R: conn}
+	limited := &io.LimitedReader{R: requestReader{conn}}
 	input := json.NewDecoder(limited)
 	input.DisallowUnknownFields()
 	for {
@@ -151,9 +163,7 @@ func serveLease(conn *net.UnixConn, uid uint32, pub Publisher) error {
 			return err
 		}
 		if request.Hosts != nil {
-			if hosts, err = checkHosts(*request.Hosts); err != nil {
-				return refuse(err)
-			}
+			hosts, hostsErr = checkHosts(*request.Hosts)
 			stale = true
 		}
 		reply := leaseReply{Version: HelperVersion, Applied: true}
@@ -186,31 +196,55 @@ func peerUID(conn *net.UnixConn) (uint32, error) {
 	return peer.Uid, nil
 }
 
+// readMessage reads data and every descriptor that came with it. macOS adds
+// passed descriptors to this process even for a plain read, so each read from
+// an agent must go through here.
+func readMessage(conn *net.UnixConn, data []byte) (int, []int, error) {
+	// Go cannot parse a truncated control message, and its descriptors would stay
+	// open. This has room for more than macOS lets one message carry.
+	control := make([]byte, 4096)
+	n, controlled, _, _, err := conn.ReadMsgUnix(data, control)
+	if err != nil {
+		return n, nil, err
+	}
+	messages, err := syscall.ParseSocketControlMessage(control[:controlled])
+	var received []int
+	for _, message := range messages {
+		fds, _ := syscall.ParseUnixRights(&message)
+		received = append(received, fds...)
+	}
+	return n, received, err
+}
+
+func closeAll(fds []int) {
+	for _, fd := range fds {
+		_ = syscall.Close(fd)
+	}
+}
+
 // receiveSocket reads the version byte and the one socket that comes with it.
 // The caller closes the descriptor. An os.File could change its blocking mode,
 // which the agent shares.
 func receiveSocket(conn *net.UnixConn) (byte, int, error) {
 	var version [1]byte
-	control := make([]byte, syscall.CmsgSpace(4))
-	_, n, flags, _, err := conn.ReadMsgUnix(version[:], control)
+	_, received, err := readMessage(conn, version[:])
+	if err == nil && len(received) != 1 {
+		err = errors.New("expected exactly one listening socket")
+	}
 	if err != nil {
+		closeAll(received)
 		return 0, -1, err
 	}
-	var received []int
-	messages, err := syscall.ParseSocketControlMessage(control[:n])
-	if err == nil {
-		for _, message := range messages {
-			fds, _ := syscall.ParseUnixRights(&message)
-			received = append(received, fds...)
-		}
-	}
-	if len(received) == 1 && flags&syscall.MSG_CTRUNC == 0 {
-		return version[0], received[0], nil
-	}
-	for _, fd := range received {
-		_ = syscall.Close(fd)
-	}
-	return 0, -1, errors.New("expected exactly one listening socket")
+	return version[0], received[0], nil
+}
+
+// requestReader reads requests and closes descriptors that do not belong there.
+type requestReader struct{ conn *net.UnixConn }
+
+func (r requestReader) Read(data []byte) (int, error) {
+	n, received, err := readMessage(r.conn, data)
+	closeAll(received)
+	return n, err
 }
 
 func listenerAddress(fd int) (string, error) {
@@ -295,7 +329,9 @@ func (ls *liveServer) holdLease(ctx context.Context, socket string) error {
 				return
 			case <-ticker.C:
 				p.reloadMu.Lock()
-				update()
+				if loop.Err() == nil {
+					update()
+				}
 				p.reloadMu.Unlock()
 			}
 		}
@@ -318,6 +354,7 @@ type lease struct {
 	conn     *net.UnixConn
 	input    *json.Decoder
 	sent     bool
+	greeted  bool // by any helper since the agent started
 }
 
 func (l *lease) drop() {
@@ -327,6 +364,9 @@ func (l *lease) drop() {
 	}
 }
 
+var errHelperVersion = errors.New("the installed Nashkan helper has a different version")
+
+// open connects and passes the listener. It fails unless the helper greets back.
 func (l *lease) open() error {
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: l.socket, Net: "unix"})
 	if err != nil {
@@ -335,25 +375,37 @@ func (l *lease) open() error {
 	raw, err := l.listener.SyscallConn()
 	if err == nil {
 		var sendErr error
+		_ = conn.SetDeadline(time.Now().Add(greetTimeout))
 		err = raw.Control(func(fd uintptr) {
-			_ = conn.SetDeadline(time.Now().Add(leaseTimeout))
 			_, _, sendErr = conn.WriteMsgUnix([]byte{HelperVersion}, syscall.UnixRights(int(fd)), nil)
 		})
 		err = errors.Join(err, sendErr)
+	}
+	input := json.NewDecoder(conn)
+	var greeting leaseReply
+	if err == nil {
+		err = input.Decode(&greeting)
+	}
+	if err == nil && greeting.Version != HelperVersion {
+		err = errHelperVersion
 	}
 	if err != nil {
 		_ = conn.Close()
 		return err
 	}
-	l.conn, l.input, l.sent = conn, json.NewDecoder(conn), false
+	l.conn, l.input, l.sent, l.greeted = conn, input, false, true
 	return nil
 }
 
 // update renews the lease for rules and returns the resulting state and its reason.
 func (l *lease) update(rules hostRules) (string, string) {
 	if l.conn == nil {
-		if err := l.open(); err != nil {
-			return StateSetup, "the Nashkan helper is not available: " + err.Error()
+		if err := l.open(); errors.Is(err, errHelperVersion) {
+			return StateSetup, err.Error()
+		} else if err != nil && l.greeted {
+			return StateSaved, "the Nashkan helper stopped; macOS starts it again within about 10 seconds"
+		} else if err != nil {
+			return StateSetup, "the Nashkan helper does not answer: " + err.Error()
 		}
 	}
 	var request leaseRequest
@@ -362,16 +414,14 @@ func (l *lease) update(rules hostRules) (string, string) {
 		request.Hosts = &hosts
 	}
 	_ = l.conn.SetDeadline(time.Now().Add(leaseTimeout))
-	// A helper of another version answers and closes before it reads the request.
-	_ = json.NewEncoder(l.conn).Encode(request)
 	var reply leaseReply
-	if err := l.input.Decode(&reply); err != nil {
+	err := json.NewEncoder(l.conn).Encode(request)
+	if err == nil {
+		err = l.input.Decode(&reply)
+	}
+	if err != nil {
 		l.drop()
 		return StateSaved, "the Nashkan helper stopped answering; trying again"
-	}
-	if reply.Version != HelperVersion {
-		l.drop()
-		return StateSetup, "the installed Nashkan helper has a different version"
 	}
 	l.sent = true
 	if !reply.Applied {

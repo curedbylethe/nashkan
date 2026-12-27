@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +19,9 @@ import (
 
 // The test binary acts as nashkan when a test starts it with this variable.
 func TestMain(m *testing.M) {
+	runCommand = func(name string, args ...string) error {
+		return fmt.Errorf("a test tried to run %s %q", name, args)
+	}
 	if os.Getenv("NASHKAN_TEST_MAIN") != "" {
 		main()
 	}
