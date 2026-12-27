@@ -175,6 +175,6 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 	send(tcell.KeyRune, 'd')
 	expect("Proxy loaded rules and closed site")
 	send(tcell.KeyRune, 'e')
-	expect("new window in Safari")
+	expect("PAC: new URL.")
 	quit()
 }
