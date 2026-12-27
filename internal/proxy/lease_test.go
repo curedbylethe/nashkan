@@ -181,7 +181,6 @@ func TestHelperRefusals(t *testing.T) {
 		{"script in host", uid, HelperVersion, `{"hosts":["a.test\": return 'PROXY x'; case \"b.test"]}`, []int{fd}, "invalid hostname"},
 		{"unnormalized host", uid, HelperVersion, `{"hosts":["Site.test."]}`, []int{fd}, "invalid hostname"},
 		{"one invalid host of two", uid, HelperVersion, `{"hosts":["site.test","-"]}`, []int{fd}, "invalid hostname"},
-		{"invalid exception", uid, HelperVersion, `{"hosts":["site.test"],"except":["https://a.site.test"]}`, []int{fd}, "invalid hostname"},
 		{"too many hosts", uid, HelperVersion, string(tooMany), []int{fd}, "more than"},
 		{"PAC content", uid, HelperVersion, `{"hosts":["site.test"],"pac":"function FindProxyForURL(){}"}`, []int{fd}, ""},
 		{"PAC address", uid, HelperVersion, `{"hosts":["site.test"],"url":"http://127.0.0.1:1/x.pac"}`, []int{fd}, ""},
@@ -359,7 +358,7 @@ func fetchPAC(t *testing.T, url string) string {
 
 func TestAgentKeepsLease(t *testing.T) {
 	rulesPath := filepath.Join(t.TempDir(), "rules.json")
-	if err := os.WriteFile(rulesPath, []byte(`{"one.test":true,"off.one.test":false,"off.test":false}`), 0600); err != nil {
+	if err := os.WriteFile(rulesPath, []byte(`{"one.test":true,"off.test":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ls := startTestLiveServer(t, rulesPath, upstream{}, upstream{})
@@ -404,7 +403,7 @@ func TestAgentKeepsLease(t *testing.T) {
 	go func() { stopped <- ls.holdLease(ctx, path) }()
 	state(StateApplied, "")
 	first := pub.current()
-	if body := fetchPAC(t, first); !strings.Contains(body, `"one.test"`) || !strings.Contains(body, `"off.one.test"`) || strings.Contains(body, `"off.test"`) || !strings.Contains(body, ls.Addr()) {
+	if body := fetchPAC(t, first); !strings.Contains(body, "one.test") || strings.Contains(body, "off.test") || !strings.Contains(body, ls.Addr()) {
 		t.Fatalf("unexpected PAC: %s", body)
 	}
 

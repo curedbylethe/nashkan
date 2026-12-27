@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"syscall"
 )
 
@@ -150,12 +149,6 @@ func (s Store) Update(operation Operation, input string) (UpdateResult, error) {
 		return result, err
 	}
 	enabled, exists := rules[host]
-	if site, found := strings.CutPrefix(host, "www."); found && operation == Add && !exists {
-		if _, err := NormalizeHost(site); err == nil {
-			host, result.Host = site, site
-			_, exists = rules[host]
-		}
-	}
 	switch operation {
 	case Add:
 		if exists {

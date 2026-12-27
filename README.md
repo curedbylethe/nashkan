@@ -1,9 +1,9 @@
 # nashkan
 Domain-based split tunneling for macOS
 
-Nashkan keeps a list of domains. It routes HTTPS traffic for them and
-[all their subdomains](#know-what-a-rule-covers) through your physical network
-while a VPN stays connected. Other traffic keeps its normal route.
+Nashkan keeps a list of domains and routes their HTTPS traffic through your
+physical network while a VPN stays connected. Other traffic keeps its normal
+route.
 
 ## Install and add a domain
 
@@ -70,38 +70,6 @@ With system browser routing, open a new Safari window after enabling a site.
 For [cmux](#use-a-dedicated-cmux-browser-profile), open a fresh tab.
 For [browsers using the inline PAC](#use-a-browser-that-accepts-a-pac-url), restart the proxy and
 relaunch with the new PAC URL after enabling a site.
-
-### Know what a rule covers
-
-A rule for `example.com` covers `example.com` and every subdomain, such as
-`cdn.example.com`. It does not cover `notexample.com`. If you add
-`www.example.com`, Nashkan saves `example.com` and prints that name.
-
-**Every covered subdomain can see your real IP address.** This includes
-subdomains that a page uses without showing them and subdomains that another
-company runs. A rule for a shared domain covers every site below it. For
-example, `github.io` covers the pages of all GitHub users, and adding
-`www.gov.uk` saves `gov.uk`, which covers all sites below `gov.uk`.
-
-The most specific rule decides. To keep a subdomain and the names below it on
-the ordinary route, save it as its own rule and disable it.
-
-```sh
-nashkan add api.example.com
-nashkan disable api.example.com
-```
-
-Do this for internal names that only work through the VPN. They fail while an
-enabled rule covers them, because Nashkan looks them up on the physical network
-and refuses private addresses.
-
-A page can also load files from unrelated domains, which need their own rules.
-If an enabled site is slow or incomplete, one of those domains may not answer
-over the VPN. The network panel in your browser's developer tools shows the
-domains that a page uses.
-
-Rules from versions that matched exact names also cover subdomains after you
-upgrade. Check them with `nashkan list`.
 
 ### Use another rules file
 
@@ -201,9 +169,8 @@ All accounts on the Mac share one helper. It accepts requests from the last
 account that ran setup, and `nashkan uninstall` from any account removes it. **Any program that runs as this user can ask Nashkan to route a site**
 to a proxy on this Mac. The helper accepts only valid hostnames and a proxy on
 `127.0.0.1`, and it writes the PAC script itself. TLS still protects the
-content of the connections. The helper accepts at most 5000 enabled sites and
-exceptions together. With more, it routes none and `nashkan status` gives the
-reason.
+content of the connections. The helper routes at most 5000 enabled sites. With
+more, it routes none and `nashkan status` gives the reason.
 
 See [the background service results](service-results.md) for what is tested.
 
@@ -237,14 +204,15 @@ JSON object with hostnames as keys and booleans as values.
 ```json
 {
   "example.com": true,
-  "api.example.com": false
+  "www.example.com": true,
+  "other.example.com": false
 }
 ```
 
-Rules [cover subdomains](#know-what-a-rule-covers). Enable a redirect target on
-another domain explicitly if it also needs the physical route. Other hosts,
-including third-party dependencies, follow the ordinary upstream route. Use
-Punycode for internationalized names.
+Rules match exact names. Enable a redirect target or subdomain explicitly if
+it also needs the physical route. Unlisted and disabled hosts, including
+third-party dependencies, follow the ordinary upstream route. Use Punycode
+for internationalized names.
 
 With the VPN connected, start the proxy.
 
@@ -322,7 +290,7 @@ Clear the dedicated profile setting with
 Set the isolated browser profile's PAC URL to the value printed after
 `pac=`. For example, Chromium accepts `--proxy-pac-url="$pac_url"` when
 starting a separate browser instance with its own `--user-data-dir`.
-The script selects one loopback proxy for enabled sites and sends
+The script selects one loopback proxy for each enabled hostname and sends
 unselected requests via `DIRECT`, which uses the normal system route.
 The PAC runs without a DNS lookup. The inline URL keeps the script available
 even when the proxy stops.
@@ -342,7 +310,7 @@ Open an approved domestic site and a separate approved HTTPS source-address
 reflector. Compare the reflector's result with its ordinary probe result.
 Match the domestic host's selected TCP socket to the physical interface, and
 [check the interface of the DNS query](network-results.md#repeat-the-dns-check). Use the site request log to identify any
-redirect or third-party host that took the ordinary
+redirect, required subdomain, or third-party host that took the ordinary
 route. DNS logging covers lookups performed by Nashkan and does not establish
 whether the browser makes independent lookups.
 

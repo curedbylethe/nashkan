@@ -100,7 +100,7 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 	send(tcell.KeyRune, 'a')
 	send(tcell.KeyEnter, 0)
 	expect("invalid hostname")
-	for _, character := range "www.added.example" {
+	for _, character := range "added.example" {
 		send(tcell.KeyRune, character)
 	}
 	expect("added.example")

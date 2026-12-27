@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"slices"
 	"syscall"
 	"time"
 
@@ -27,7 +26,7 @@ import (
 // agent's listening socket. The helper greets with a leaseReply and then answers
 // every request with another one. Every version must keep that byte and the
 // version field in the greeting.
-const HelperVersion = 2
+const HelperVersion = 1
 
 const (
 	leaseInterval = time.Second
@@ -40,11 +39,9 @@ const (
 	maxRequest   = 2 << 20 // more than maxHosts names of the greatest length
 )
 
-// leaseRequest lists the enabled hosts and the hosts below them that are not
-// routed. Without Hosts, both stay unchanged.
+// leaseRequest lists the enabled hosts, or leaves them unchanged when absent.
 type leaseRequest struct {
-	Hosts  *[]string `json:"hosts,omitempty"`
-	Except []string  `json:"except,omitempty"`
+	Hosts *[]string `json:"hosts,omitempty"`
 }
 
 type leaseReply struct {
@@ -166,7 +163,7 @@ func serveLease(conn *net.UnixConn, uid uint32, pub Publisher) error {
 			return err
 		}
 		if request.Hosts != nil {
-			hosts, hostsErr = checkHosts(*request.Hosts, request.Except)
+			hosts, hostsErr = checkHosts(*request.Hosts)
 			stale = true
 		}
 		reply := leaseReply{Version: HelperVersion, Applied: true}
@@ -266,16 +263,16 @@ func listenerAddress(fd int) (string, error) {
 	return netip.AddrPortFrom(netip.AddrFrom4(ipv4.Addr), uint16(ipv4.Port)).String(), nil
 }
 
-func checkHosts(hosts, except []string) (hostRules, error) {
-	if len(hosts)+len(except) > maxHosts {
-		return nil, fmt.Errorf("more than %d sites and exceptions are in use", maxHosts)
+func checkHosts(hosts []string) (hostRules, error) {
+	if len(hosts) > maxHosts {
+		return nil, fmt.Errorf("more than %d sites are enabled", maxHosts)
 	}
-	rules := make(hostRules, len(hosts)+len(except))
-	for i, host := range slices.Concat(hosts, except) {
+	rules := make(hostRules, len(hosts))
+	for _, host := range hosts {
 		if normal, err := domainrules.NormalizeHost(host); err != nil || normal != host {
 			return nil, fmt.Errorf("invalid hostname %q", host)
 		}
-		rules[host] = i < len(hosts)
+		rules[host] = true
 	}
 	return rules, nil
 }
@@ -415,8 +412,8 @@ func (l *lease) update(rules hostRules) (string, string) {
 	}
 	var request leaseRequest
 	if !l.sent {
-		hosts, except := rules.active()
-		request.Hosts, request.Except = &hosts, except
+		hosts := rules.enabledHosts()
+		request.Hosts = &hosts
 	}
 	_ = l.conn.SetDeadline(time.Now().Add(leaseTimeout))
 	var reply leaseReply

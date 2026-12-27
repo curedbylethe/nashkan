@@ -354,7 +354,7 @@ func stateLabel(enabled bool) string {
 func updateMessage(operation domainrules.Operation, host string) string {
 	switch operation {
 	case domainrules.Add:
-		return fmt.Sprintf("Added and enabled %s and its subdomains.", host)
+		return fmt.Sprintf("Added %s and enabled it.", host)
 	case domainrules.Remove:
 		return fmt.Sprintf("Removed %s.", host)
 	default:
