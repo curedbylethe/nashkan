@@ -29,6 +29,11 @@ const (
 )
 
 func (s Store) List() ([]Entry, error) {
+	path, err := resolvePath(s.Path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve rules path %q: %w", s.Path, err)
+	}
+	s.Path = path
 	rules, err := s.read()
 	if err != nil {
 		return nil, err
@@ -39,6 +44,25 @@ func (s Store) List() ([]Entry, error) {
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Host < entries[j].Host })
 	return entries, nil
+}
+
+func resolvePath(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil || !errors.Is(err, os.ErrNotExist) {
+		return resolved, err
+	}
+
+	// A new rules file has no leaf to resolve yet. Split without cleaning
+	// the parent so an intervening symlink is resolved before any "..".
+	parent, name := filepath.Split(path)
+	if parent == "" {
+		parent = "."
+	}
+	resolved, err = filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolved, name), nil
 }
 
 func (s Store) read() (map[string]bool, error) {
@@ -62,6 +86,12 @@ func (s Store) Update(operation Operation, input string) (host string, changed b
 	if err != nil {
 		return "", false, fmt.Errorf("invalid hostname %q: %w (enter a name such as example.com without a scheme, port, or path)", input, err)
 	}
+
+	path, err := resolvePath(s.Path)
+	if err != nil {
+		return host, false, fmt.Errorf("resolve rules path %q: %w", s.Path, err)
+	}
+	s.Path = path
 
 	lockPath := filepath.Join(filepath.Dir(s.Path), "."+filepath.Base(s.Path)+".lock")
 	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
