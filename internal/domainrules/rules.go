@@ -5,14 +5,29 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 func Read(path string) (map[string]bool, error) {
-	data, err := os.ReadFile(path)
+	// A rules path may be replaced by a FIFO before it is opened.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q must be a regular file", path)
+	}
+	data, err := io.ReadAll(file)
 	if err != nil {
 		return nil, err
 	}

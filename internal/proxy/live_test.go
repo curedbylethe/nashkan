@@ -319,6 +319,65 @@ func TestRulesWatcherDoesNotRetryUnchangedUnreadableFile(t *testing.T) {
 	}
 }
 
+func TestLiveRulesRejectNonRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rules.json")
+	if err := os.WriteFile(path, []byte(`{"good.test":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ls, err := startServer(context.Background(), serverConfig{rulesPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() { _ = ls.Close(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("proxy did not shut down")
+		}
+	})
+	original := ls.Status().RulesDigest
+	replaceWithPipe := func() {
+		t.Helper()
+		pipe := filepath.Join(dir, "pipe")
+		if err := syscall.Mkfifo(pipe, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(pipe, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replaceWithPipe()
+	waitForCondition(t, 2*time.Second, func() bool {
+		st := ls.Status()
+		return st.RulesDigest == original && strings.Contains(st.LastError, "must be a regular file")
+	}, "watcher did not report the non-regular rules file")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	st, err := RequestReload(ctx, path)
+	if err == nil || !strings.Contains(err.Error(), "must be a regular file") || st.RulesDigest != original {
+		t.Fatalf("explicit reload status = %+v, error = %v", st, err)
+	}
+	valid := filepath.Join(dir, "next.json")
+	if err := os.WriteFile(valid, []byte(`{"new.test":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(valid, path); err != nil {
+		t.Fatal(err)
+	}
+	want := domainrules.Digest(map[string]bool{"new.test": true})
+	waitForCondition(t, 2*time.Second, func() bool {
+		st := ls.Status()
+		return st.RulesDigest == want && st.LastError == ""
+	}, "watcher did not load the replacement regular file")
+	replaceWithPipe()
+	waitForCondition(t, 2*time.Second, func() bool {
+		return strings.Contains(ls.Status().LastError, "must be a regular file")
+	}, "watcher did not report the non-regular file before shutdown")
+}
+
 func TestControlClientRejectsSymlinkDirectory(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "nashkan-test-")
 	if err != nil {
