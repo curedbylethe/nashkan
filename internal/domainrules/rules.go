@@ -1,0 +1,57 @@
+package domainrules
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"os"
+	"strings"
+)
+
+func Read(path string) (map[string]bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var raw map[string]*bool
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("read rules: %w", err)
+	}
+	if raw == nil {
+		return nil, fmt.Errorf("rules must be a JSON object")
+	}
+	rules := make(map[string]bool, len(raw))
+	for key, enabled := range raw {
+		host, err := NormalizeHost(key)
+		if err != nil {
+			return nil, fmt.Errorf("invalid rule %q: %w", key, err)
+		}
+		if enabled == nil {
+			return nil, fmt.Errorf("rule %q needs true or false", key)
+		}
+		if _, exists := rules[host]; exists {
+			return nil, fmt.Errorf("duplicate hostname %q", host)
+		}
+		rules[host] = *enabled
+	}
+	return rules, nil
+}
+
+func NormalizeHost(value string) (string, error) {
+	host := strings.ToLower(strings.TrimSuffix(value, "."))
+	_, ipErr := netip.ParseAddr(host)
+	if len(host) > 253 || !strings.Contains(host, ".") || ipErr == nil {
+		return "", fmt.Errorf("expected a DNS hostname")
+	}
+	for label := range strings.SplitSeq(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", fmt.Errorf("invalid DNS label")
+		}
+		for _, character := range label {
+			if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-') {
+				return "", fmt.Errorf("use ASCII DNS labels (Punycode for internationalized names)")
+			}
+		}
+	}
+	return host, nil
+}

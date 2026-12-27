@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/curedbylethe/nashkan/internal/domainrules"
 )
 
 func TestReadRulesAndPAC(t *testing.T) {
@@ -13,14 +15,14 @@ func TestReadRulesAndPAC(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"SELECTED.test.":true,"disabled.test":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := readRules(path)
+	rules, err := domainrules.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !rules["selected.test"] || rules["disabled.test"] || len(rules) != 2 {
 		t.Fatalf("unexpected rules %v", rules)
 	}
-	url := rules.pacURL("127.0.0.1:8080")
+	url := hostRules(rules).pacURL("127.0.0.1:8080")
 	const prefix = "data:application/x-ns-proxy-autoconfig;base64,"
 	if !strings.HasPrefix(url, prefix) {
 		t.Fatalf("unexpected PAC URL %q", url)
@@ -46,7 +48,7 @@ func TestInvalidRules(t *testing.T) {
 		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readRules(path); err == nil {
+		if _, err := domainrules.Read(path); err == nil {
 			t.Errorf("accepted invalid rules %s", raw)
 		}
 	}

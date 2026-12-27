@@ -1,0 +1,150 @@
+package domainrules
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"syscall"
+)
+
+type Store struct {
+	Path string
+}
+
+type Entry struct {
+	Host    string
+	Enabled bool
+}
+
+type Operation string
+
+const (
+	Add     Operation = "add"
+	Remove  Operation = "remove"
+	Enable  Operation = "enable"
+	Disable Operation = "disable"
+)
+
+func (s Store) List() ([]Entry, error) {
+	rules, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]Entry, 0, len(rules))
+	for host, enabled := range rules {
+		entries = append(entries, Entry{Host: host, Enabled: enabled})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Host < entries[j].Host })
+	return entries, nil
+}
+
+func (s Store) read() (map[string]bool, error) {
+	rules, err := Read(s.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		// Treat an absent file in an existing directory as an empty rule set.
+		if info, dirErr := os.Stat(filepath.Dir(s.Path)); dirErr == nil && info.IsDir() {
+			return make(map[string]bool), nil
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load %q: %w", s.Path, err)
+	}
+	return rules, nil
+}
+
+// Update holds a separate lock across the read and atomic replacement. Keeping
+// the lock file in place lets concurrent processes lock the same inode.
+func (s Store) Update(operation Operation, input string) (host string, changed bool, err error) {
+	host, err = NormalizeHost(input)
+	if err != nil {
+		return "", false, fmt.Errorf("invalid hostname %q: %w (enter a name such as example.com without a scheme, port, or path)", input, err)
+	}
+
+	lockPath := filepath.Join(filepath.Dir(s.Path), "."+filepath.Base(s.Path)+".lock")
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return host, false, fmt.Errorf("open rules lock: %w", err)
+	}
+	defer lock.Close()
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return host, false, fmt.Errorf("lock rules: %w", err)
+	}
+
+	mode := os.FileMode(0600)
+	info, err := os.Lstat(s.Path)
+	switch {
+	case err == nil:
+		if !info.Mode().IsRegular() {
+			return host, false, fmt.Errorf("%q must be a regular file; pass the actual rules file path", s.Path)
+		}
+		mode = info.Mode().Perm()
+	case !errors.Is(err, os.ErrNotExist):
+		return host, false, fmt.Errorf("inspect rules: %w", err)
+	}
+
+	rules, err := s.read()
+	if err != nil {
+		return host, false, err
+	}
+	enabled, exists := rules[host]
+	switch operation {
+	case Add:
+		if exists {
+			return host, false, fmt.Errorf("%q is already saved; use enable or disable to change its state", host)
+		}
+		rules[host] = true
+	case Enable, Disable, Remove:
+		if !exists {
+			return host, false, fmt.Errorf("%q is not saved; add it first or list saved domains", host)
+		}
+		if operation == Remove {
+			delete(rules, host)
+		} else {
+			wantEnabled := operation == Enable
+			if enabled == wantEnabled {
+				return host, false, nil
+			}
+			rules[host] = wantEnabled
+		}
+	default:
+		return host, false, fmt.Errorf("unknown rules operation %q", operation)
+	}
+	if err := s.save(rules, mode); err != nil {
+		return host, false, fmt.Errorf("save %q: %w", s.Path, err)
+	}
+	return host, true, nil
+}
+
+func (s Store) save(rules map[string]bool, mode os.FileMode) error {
+	file, err := os.CreateTemp(filepath.Dir(s.Path), ".nashkan-rules-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+
+	encoder := json.NewEncoder(file)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(rules); err != nil {
+		return err
+	}
+	if err := file.Chmod(mode); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), s.Path)
+}

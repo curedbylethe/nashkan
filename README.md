@@ -40,6 +40,31 @@ means a request failed, and status 2 indicates invalid arguments. The
 comparison output carries the egress observations. An unsuccessful request
 or a successful interface bind alone cannot establish the egress path.
 
+## Manage saved domains
+
+Build the rules manager with Go 1.24 or later. Give it the same file you
+pass to the browser proxy. Both commands below and the browser setup use
+`rules.json`.
+
+```sh
+go build -o /tmp/nashkan ./cmd/nashkan
+/tmp/nashkan -rules rules.json add example.com
+/tmp/nashkan -rules rules.json list
+/tmp/nashkan -rules rules.json disable example.com
+/tmp/nashkan -rules rules.json enable example.com
+/tmp/nashkan -rules rules.json remove example.com
+```
+
+The manager defaults to `rules.json` in the current directory. Put `-rules`
+before the command to select another file. Adding a domain creates an enabled
+rule. Enable and disable can be repeated, and disabled rules stay saved until
+removed. `list` prints one tab-separated hostname and state per line in
+hostname order. Feedback goes to standard error. Invalid commands and failed
+edits return a nonzero exit status.
+
+After saving changes, [restart the proxy and refresh the browser connection
+or PAC configuration](#use-a-dedicated-cmux-browser-profile).
+
 ## Split browser HTTPS by hostname
 
 Build the macOS proxy with Go 1.24 or later. It uses the Go standard library.
