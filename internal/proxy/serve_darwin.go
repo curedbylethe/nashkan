@@ -154,7 +154,7 @@ func ServeContext(ctx context.Context, out io.Writer, rulesPath, interfaceName, 
 }
 
 // ServeSystemContext supplies checked PAC URLs to the system proxy publisher.
-func ServeSystemContext(ctx context.Context, rulesPath, interfaceName, resolverIP string, port uint16, publish func(string) error) error {
+func ServeSystemContext(ctx context.Context, rulesPath, interfaceName, resolverIP string, port uint16, publish func(string) error, withdraw func()) error {
 	ls, err := startConfiguredServer(ctx, nil, rulesPath, interfaceName, resolverIP, port)
 	if err != nil {
 		return err
@@ -165,7 +165,7 @@ func ServeSystemContext(ctx context.Context, rulesPath, interfaceName, resolverI
 		return err
 	}
 	defer pac.close()
-	return ls.servePAC(ctx, pac, publish)
+	return ls.servePAC(ctx, pac, publish, withdraw)
 }
 
 func startConfiguredServer(ctx context.Context, out io.Writer, rulesPath, interfaceName, resolverIP string, port uint16) (*liveServer, error) {
@@ -210,7 +210,8 @@ func startConfiguredServer(ctx context.Context, out io.Writer, rulesPath, interf
 	})
 }
 
-func (ls *liveServer) servePAC(ctx context.Context, pac *pacServer, publish func(string) error) error {
+func (ls *liveServer) servePAC(ctx context.Context, pac *pacServer, publish func(string) error, withdraw func()) error {
+	defer withdraw()
 	fail := make(chan error, 1)
 	p := ls.proxy
 	p.reloadMu.Lock()

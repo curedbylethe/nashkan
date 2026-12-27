@@ -311,6 +311,26 @@ func awaitPAC(conn net.Conn, publish func(string) error) error {
 	}
 }
 
+func readPublisher(ctx context.Context, conn net.Conn, cancel context.CancelFunc) <-chan struct{} {
+	acks := make(chan struct{})
+	go func() {
+		defer close(acks)
+		defer cancel()
+		var ack [1]byte
+		for {
+			if _, err := io.ReadFull(conn, ack[:]); err != nil || ack[0] != 1 {
+				return
+			}
+			select {
+			case acks <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return acks
+}
+
 func systemWorker(args []string) error {
 	if os.Geteuid() == 0 || len(args) != 4 {
 		return errors.New("system worker requires an invoking-user process and publisher channel")
@@ -336,17 +356,24 @@ func systemWorker(args []string) error {
 			return err
 		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, cancel := context.WithCancel(signalCtx)
+	defer cancel()
+	acks := readPublisher(ctx, conn, cancel)
 	var announced bool
 	return proxy.ServeSystemContext(ctx, args[0], args[1], args[2], uint16(port), func(pacURL string) error {
 		_ = conn.SetDeadline(time.Now().Add(publisherTimeout))
 		if _, err := io.WriteString(conn, pacURL+"\n"); err != nil {
 			return fmt.Errorf("system publisher disconnected: %w", err)
 		}
-		var ack [1]byte
-		if _, err := io.ReadFull(conn, ack[:]); err != nil || ack[0] != 1 {
-			return errors.New("system publisher withdrew the PAC")
+		select {
+		case _, ok := <-acks:
+			if !ok {
+				return errors.New("system publisher withdrew the PAC")
+			}
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 		if !announced {
 			fmt.Fprintln(os.Stdout, "Nashkan published a temporary device-wide PAC for enabled HTTPS sites. Press Ctrl-C to stop.")
@@ -354,5 +381,5 @@ func systemWorker(args []string) error {
 			announced = true
 		}
 		return nil
-	})
+	}, func() { _ = conn.Close() })
 }
