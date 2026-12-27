@@ -260,6 +260,19 @@ func TestApplyRulesClosesMismatchedTunnels(t *testing.T) {
 	}, "tunnels were not cleaned up")
 }
 
+type afterHijackWriter struct {
+	http.ResponseWriter
+	after func()
+}
+
+func (w afterHijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, buffer, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil {
+		w.after()
+	}
+	return conn, buffer, err
+}
+
 func TestInSetupTunnelCanceledOnRuleChange(t *testing.T) {
 	origin := startEchoOrigin(t)
 	staticResolve := func(ip string) func(context.Context, string, string) ([]netip.Addr, error) {
@@ -268,6 +281,28 @@ func TestInSetupTunnelCanceledOnRuleChange(t *testing.T) {
 			return []netip.Addr{addr}, nil
 		}
 	}
+
+	t.Run("after hijack", func(t *testing.T) {
+		selected := staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil)
+		p := newProxy("", map[string]bool{"stall.test": true}, selected, upstream{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p.ServeHTTP(afterHijackWriter{w, func() {
+				p.applyRules(map[string]bool{"stall.test": false})
+			}}, r)
+		}))
+		defer server.Close()
+
+		conn, reader, resp := openConnect(t, server.Listener.Addr().String(), "stall.test", "")
+		defer conn.Close()
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusServiceUnavailable || string(body) != "route changed while connecting\n" || err != nil {
+			t.Fatalf("CONNECT response = %d, %q, %v", resp.StatusCode, body, err)
+		}
+		if _, err := reader.ReadByte(); err != io.EOF {
+			t.Fatalf("rejected CONNECT read = %v, want EOF", err)
+		}
+	})
 
 	t.Run("stalled DNS on selected", func(t *testing.T) {
 		started := make(chan struct{})
