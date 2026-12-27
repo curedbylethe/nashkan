@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/netip"
 	"time"
+
+	"github.com/curedbylethe/nashkan/internal/domainrules"
 )
 
 type upstream struct {
@@ -56,7 +58,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected CONNECT hostname:443", http.StatusBadRequest)
 		return
 	}
-	host, err = normalizeHost(host)
+	host, err = domainrules.NormalizeHost(host)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

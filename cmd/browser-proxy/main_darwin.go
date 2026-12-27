@@ -11,6 +11,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/curedbylethe/nashkan/internal/domainrules"
 )
 
 func main() {
@@ -24,7 +26,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	rules, err := readRules(*rulesPath)
+	rules, err := domainrules.Read(*rulesPath)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -71,7 +73,7 @@ func main() {
 	}
 
 	fmt.Printf("proxy=http://%s\n", listener.Addr())
-	fmt.Printf("pac=%s\n", rules.pacURL(listener.Addr().String()))
+	fmt.Printf("pac=%s\n", hostRules(rules).pacURL(listener.Addr().String()))
 	log.Fatal(server.Serve(listener))
 }
 
