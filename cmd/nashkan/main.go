@@ -21,13 +21,23 @@ import (
 
 const systemWorkerCommand = "_system-worker"
 
+// Nashkan and launchd start these roles. They are not part of the user interface.
+var roles = map[string]func([]string) error{
+	systemWorkerCommand:  systemWorker,
+	helperCommand:        runHelper,
+	helperVersionCommand: checkHelperVersion,
+	agentCommand:         runAgent,
+}
+
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == systemWorkerCommand {
-		if err := systemWorker(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "nashkan: %v\n", err)
-			os.Exit(1)
+	if len(os.Args) > 1 {
+		if role, ok := roles[os.Args[1]]; ok {
+			if err := role(os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "nashkan: %v\n", err)
+				os.Exit(1)
+			}
+			return
 		}
-		return
 	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }

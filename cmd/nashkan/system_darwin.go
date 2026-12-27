@@ -5,6 +5,7 @@ package main
 /*
 #cgo LDFLAGS: -framework SystemConfiguration -framework CoreFoundation
 #include <SystemConfiguration/SystemConfiguration.h>
+#include <launch.h>
 #include <stdlib.h>
 
 static SCDynamicStoreRef openStore(void) {
@@ -142,6 +143,15 @@ static bool publishPAC(SCDynamicStoreRef store, CFStringRef url, bool update) {
 	CFRelease(enabled);
 	CFRelease(domains);
 	return ok;
+}
+
+static bool isActiveUser(SCDynamicStoreRef store, uid_t uid) {
+	uid_t active = 0;
+	CFStringRef name = SCDynamicStoreCopyConsoleUser(store, &active, NULL);
+	if (!name)
+		return false;
+	CFRelease(name);
+	return active == uid;
 }
 
 static CFStringRef pacString(const char *url) {
@@ -376,4 +386,88 @@ func systemWorker(args []string) error {
 		}
 		return nil
 	}, func() { _ = conn.Close() })
+}
+
+// pacEntry is the helper's macOS proxy entry for one user.
+type pacEntry struct {
+	uid     uint32
+	store   C.SCDynamicStoreRef
+	current string
+	ref     C.CFStringRef
+}
+
+func (e *pacEntry) Publish(pacURL string) error {
+	if e.store == 0 {
+		if e.store = C.openStore(); e.store == 0 {
+			return errors.New("cannot open the macOS proxy store")
+		}
+	}
+	if !C.isActiveUser(e.store, C.uid_t(e.uid)) {
+		return errors.New("another user is active on this Mac")
+	}
+	if conflict := C.checkStore(e.store, e.ref); conflict != nil {
+		return errors.New(C.GoString(conflict))
+	}
+	if e.current == pacURL {
+		return nil
+	}
+	raw := C.CString(pacURL)
+	defer C.free(unsafe.Pointer(raw))
+	ref := C.pacString(raw)
+	if !C.publishPAC(e.store, ref, e.ref != 0) {
+		C.CFRelease(C.CFTypeRef(ref))
+		return errors.New("cannot publish the temporary macOS PAC")
+	}
+	if e.ref != 0 {
+		C.CFRelease(C.CFTypeRef(e.ref))
+	}
+	e.current, e.ref = pacURL, ref
+	return nil
+}
+
+// Withdraw ends the store session, which removes the entry. The next Publish
+// opens a new session, so it also recovers from a restart of configd.
+func (e *pacEntry) Withdraw() {
+	if e.store != 0 {
+		C.CFRelease(C.CFTypeRef(e.store))
+	}
+	if e.ref != 0 {
+		C.CFRelease(C.CFTypeRef(e.ref))
+	}
+	*e = pacEntry{uid: e.uid}
+}
+
+const hasHelper = true
+
+// runHelper serves the socket that launchd holds for the user in args.
+func runHelper(args []string) error {
+	if os.Geteuid() != 0 || len(args) != 1 {
+		return errors.New("only macOS starts the helper; run nashkan setup")
+	}
+	uid, err := strconv.ParseUint(args[0], 10, 32)
+	if err != nil || uid == 0 {
+		return errors.New("the helper needs a non-root user")
+	}
+	name := C.CString(helperSocketName)
+	defer C.free(unsafe.Pointer(name))
+	var fds *C.int
+	var count C.size_t
+	if code := C.launch_activate_socket(name, &fds, &count); code != 0 {
+		return fmt.Errorf("get the helper socket: %w", syscall.Errno(code))
+	}
+	defer C.free(unsafe.Pointer(fds))
+	if count != 1 {
+		return fmt.Errorf("expected one helper socket, got %d", count)
+	}
+	file := os.NewFile(uintptr(*fds), "helper socket")
+	ln, err := net.FileListener(file)
+	_ = file.Close()
+	if err != nil {
+		return err
+	}
+	listener, ok := ln.(*net.UnixListener)
+	if !ok {
+		return errors.New("the helper socket is not a Unix socket")
+	}
+	return proxy.ServeHelper(listener, uint32(uid), helperIdle, &pacEntry{uid: uint32(uid)})
 }

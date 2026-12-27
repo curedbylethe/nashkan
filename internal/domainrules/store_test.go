@@ -241,3 +241,25 @@ func TestResolvePathAnchorsRelativePaths(t *testing.T) {
 		t.Fatalf("missing relative = %q, absolute = %q", missingRel, missingAbs)
 	}
 }
+
+func TestCreateKeepsExistingRules(t *testing.T) {
+	store := Store{Path: filepath.Join(t.TempDir(), "new", "rules.json"), CreateDir: true}
+	if err := store.Create(); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := Read(store.Path); err != nil || len(rules) != 0 {
+		t.Fatalf("new file: %v, err = %v", rules, err)
+	}
+	if _, err := store.Update(Add, "a.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := Read(store.Path); err != nil || !rules["a.example"] {
+		t.Fatalf("existing file: %v, err = %v", rules, err)
+	}
+	if names, _ := filepath.Glob(filepath.Join(filepath.Dir(store.Path), ".nashkan-rules-*")); len(names) != 0 {
+		t.Fatalf("left temporary files: %v", names)
+	}
+}

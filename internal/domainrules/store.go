@@ -180,6 +180,33 @@ func (s Store) Update(operation Operation, input string) (UpdateResult, error) {
 	return result, nil
 }
 
+// Create saves an empty rule set unless the file exists.
+func (s Store) Create() error {
+	if s.CreateDir {
+		if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
+			return fmt.Errorf("create rules directory: %w", err)
+		}
+	}
+	path, err := ResolvePath(s.Path)
+	if err != nil {
+		return fmt.Errorf("resolve rules path %q: %w", s.Path, err)
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".nashkan-rules-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if _, err := file.WriteString("{}\n"); err != nil {
+		return err
+	}
+	// A link never replaces rules that another process saved first.
+	if err := os.Link(file.Name(), path); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	return nil
+}
+
 func regularFileMode(path string) (os.FileMode, error) {
 	info, err := os.Lstat(path)
 	switch {

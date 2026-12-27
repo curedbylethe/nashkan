@@ -94,3 +94,15 @@ func TestWorkerCancelsWhenPublisherDiesBetweenChecks(t *testing.T) {
 		t.Fatalf("worker kept running after the publisher disconnected: %v", ctx.Err())
 	}
 }
+
+func TestHelperNeedsItsUserAndRoot(t *testing.T) {
+	// No account has this ID, so this never reaches publication.
+	entry := &pacEntry{uid: 1<<31 - 7}
+	defer entry.Withdraw()
+	if err := entry.Publish("http://127.0.0.1:1/x.pac"); err == nil || !strings.Contains(err.Error(), "another user") {
+		t.Fatalf("published for an inactive user: %v", err)
+	}
+	if err := runHelper([]string{"501"}); err == nil {
+		t.Fatal("helper ran outside launchd")
+	}
+}
