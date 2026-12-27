@@ -70,6 +70,7 @@ func TestChoose(t *testing.T) {
 		{name: "Ethernet before Wi-Fi", store: network(order, wifi, lan, vpn), want: "en4", contains: "DNS 198.51.100.53"},
 		{name: "Wi-Fi before Ethernet", store: network([]any{"wifi", "lan"}, wifi, lan), want: "en7"},
 		{name: "demoted Ethernet", store: with(network(order, wifi, lan), "State:/Network/Service/lan", map[string]any{"PrimaryRank": "Never"}), want: "en7"},
+		{name: "Ethernet demoted by the user", store: with(network(order, wifi, lan), "Setup:/Network/Service/lan", map[string]any{"PrimaryRank": "Never"}), want: "en7"},
 		{name: "USB hotspot", store: network(order, hotspot, vpn), want: "en5"},
 		{name: "unplugged Ethernet", store: network(order, service("lan", "Office", "Ethernet"), wifi), want: "en7"},
 		{name: "no router", store: network(order, wifi, connected("lan", "VM", "Ethernet", "vnic0", "10.0.0.1", "", "10.0.0.1")), want: "en7"},

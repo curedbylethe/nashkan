@@ -195,6 +195,7 @@ func TestServeRejectsBadSetup(t *testing.T) {
 		{path, []string{"-resolver", ""}, 2, "Usage of nashkan [-rules path] serve"},
 		{path, []string{"-interface", "lo0"}, 1, "not loopback"},
 		{path, []string{"-resolver", "127.0.0.1"}, 1, "provide the physical network's DNS resolver"},
+		{path, []string{"-resolver", "fe80::1"}, 1, "with the interface zone"},
 		{path, []string{"-interface", "en0", "-resolver", "fe80::1"}, 1, "with the interface zone"},
 		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1", "extra"}, 2, "Usage of nashkan [-rules path] serve"},
 		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1", "-port", "65536"}, 2, "Usage of nashkan [-rules path] serve"},

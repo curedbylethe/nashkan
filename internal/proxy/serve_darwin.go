@@ -194,8 +194,8 @@ func startConfiguredServer(ctx context.Context, out io.Writer, rulesPath, interf
 		if resolver, err = netip.ParseAddr(resolverIP); err != nil {
 			return nil, fmt.Errorf("resolver: %w", err)
 		}
-		// Without -interface, the zone is compared with each discovered interface.
-		if err := netpath.CheckResolver(resolver, cmp.Or(interfaceName, resolver.Zone())); err != nil {
+		// Without -interface, any zone passes here and is compared with each discovered interface.
+		if err := netpath.CheckResolver(resolver, cmp.Or(interfaceName, resolver.Zone(), "unknown")); err != nil {
 			return nil, err
 		}
 	}
@@ -271,7 +271,16 @@ func selectedUpstream(path netpath.Path, manual netip.Addr) upstream {
 				return conn, err
 			},
 		}
-		up.resolve = resolver.LookupNetIP
+		// Both families stay unset when both flags are given.
+		family := "ip"
+		if path.IPv4 && !path.IPv6 {
+			family = "ip4"
+		} else if path.IPv6 && !path.IPv4 {
+			family = "ip6"
+		}
+		up.resolve = func(ctx context.Context, _, host string) ([]netip.Addr, error) {
+			return resolver.LookupNetIP(ctx, family, host)
+		}
 	}
 	return up
 }
