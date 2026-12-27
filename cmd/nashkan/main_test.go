@@ -191,8 +191,11 @@ func TestServeRejectsBadSetup(t *testing.T) {
 		code  int
 		info  string
 	}{
-		{path, nil, 2, "Usage of nashkan [-rules path] serve"},
-		{path, []string{"-interface", "lo0"}, 2, "Usage of nashkan [-rules path] serve"},
+		{path, []string{"-interface", ""}, 2, "Usage of nashkan [-rules path] serve"},
+		{path, []string{"-resolver", ""}, 2, "Usage of nashkan [-rules path] serve"},
+		{path, []string{"-interface", "lo0"}, 1, "not loopback"},
+		{path, []string{"-resolver", "127.0.0.1"}, 1, "provide the physical network's DNS resolver"},
+		{path, []string{"-interface", "en0", "-resolver", "fe80::1"}, 1, "with the interface zone"},
 		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1", "extra"}, 2, "Usage of nashkan [-rules path] serve"},
 		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1", "-port", "65536"}, 2, "Usage of nashkan [-rules path] serve"},
 		{path, []string{"-interface", "lo0", "-resolver", "192.0.2.1"}, 1, "not loopback"},
@@ -296,7 +299,8 @@ func TestLiveProxySyncAndStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	alphaDigest := domainrules.Digest(rules)
-	setState(proxy.Status{RulesDigest: alphaDigest, RuleCount: 1, EnabledCount: 1, SelectedTunnels: 2, OrdinaryTunnels: 1}, http.StatusOK)
+	setState(proxy.Status{RulesDigest: alphaDigest, RuleCount: 1, EnabledCount: 1, SelectedTunnels: 2, OrdinaryTunnels: 1,
+		Network: "Wi-Fi (en0)", NetworkError: "no DNS server"}, http.StatusOK)
 	out, _ := cli(0, "status")
 	for _, want := range []string{
 		"rules_digest=" + alphaDigest,
@@ -306,6 +310,8 @@ func TestLiveProxySyncAndStatus(t *testing.T) {
 		"enabled=1",
 		"tunnels_selected=2",
 		"tunnels_ordinary=1",
+		"network=Wi-Fi (en0)",
+		"network_error=no DNS server",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("status missing %q:\n%s", want, out)

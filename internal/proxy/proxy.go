@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -30,6 +31,8 @@ type Status struct {
 	LastError       string    `json:"last_error,omitempty"`
 	SelectedTunnels int       `json:"selected_tunnels"`
 	OrdinaryTunnels int       `json:"ordinary_tunnels"`
+	Network         string    `json:"network,omitempty"`
+	NetworkError    string    `json:"network_error,omitempty"`
 }
 
 type ruleSnapshot struct {
@@ -58,11 +61,16 @@ func newRuleSnapshot(rules map[string]bool) *ruleSnapshot {
 
 type upstream struct {
 	label   string
+	network string
+	err     error // why the path is unavailable
 	resolve func(context.Context, string, string) ([]netip.Addr, error)
 	dial    func(context.Context, string, string) (net.Conn, error)
 }
 
 func (up upstream) connect(ctx context.Context, host string) (net.Conn, error) {
+	if up.err != nil {
+		return nil, up.err
+	}
 	addresses, err := up.resolve(ctx, "ip", host+".")
 	if err != nil {
 		return nil, fmt.Errorf("DNS: %w", err)
@@ -153,6 +161,20 @@ func (t *trackedTunnel) isClosed() bool {
 	closed := t.closed
 	t.mu.Unlock()
 	return closed
+}
+
+// lostAddress reports whether the tunnel's local address is missing from local.
+func (t *trackedTunnel) lostAddress(local []net.Addr) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.target == nil {
+		return false
+	}
+	address, ok := t.target.LocalAddr().(*net.TCPAddr)
+	return ok && !slices.ContainsFunc(local, func(candidate net.Addr) bool {
+		network, ok := candidate.(*net.IPNet)
+		return ok && network.IP.Equal(address.IP)
+	})
 }
 
 type proxy struct {
@@ -268,6 +290,34 @@ func (p *proxy) applyRules(rules map[string]bool) (changed bool, closed int, had
 	return true, len(toClose), hadError, digest
 }
 
+// setSelected routes new selected tunnels through up and closes selected
+// tunnels whose local address left this Mac, because they can only stall.
+func (p *proxy) setSelected(up upstream) {
+	local, localErr := net.InterfaceAddrs()
+
+	p.mu.Lock()
+	changed := up.network != p.selected.network || fmt.Sprint(up.err) != fmt.Sprint(p.selected.err)
+	p.selected = up
+	var toClose []*trackedTunnel
+	for _, byHost := range p.tunnels {
+		for _, tunnel := range byHost {
+			if localErr == nil && tunnel.path == PathSelected && tunnel.lostAddress(local) {
+				toClose = append(toClose, tunnel)
+			}
+		}
+	}
+	p.mu.Unlock()
+
+	for _, tunnel := range toClose {
+		tunnel.close()
+	}
+	if up.err != nil && changed {
+		log.Printf("selected network unavailable: %v closed_tunnels=%d", up.err, len(toClose))
+	} else if changed || len(toClose) > 0 {
+		log.Printf("selected network: %s closed_tunnels=%d", up.network, len(toClose))
+	}
+}
+
 func (p *proxy) reload() (Status, error) {
 	p.reloadMu.Lock()
 	defer p.reloadMu.Unlock()
@@ -305,6 +355,10 @@ func (p *proxy) status() Status {
 }
 
 func (p *proxy) statusLocked() Status {
+	networkError := ""
+	if p.selected.err != nil {
+		networkError = p.selected.err.Error()
+	}
 	return Status{
 		RulesPath:       p.rulesPath,
 		RulesDigest:     p.snapshot.digest,
@@ -314,6 +368,8 @@ func (p *proxy) statusLocked() Status {
 		LastError:       p.lastError,
 		SelectedTunnels: p.selectedCount,
 		OrdinaryTunnels: p.ordinaryCount,
+		Network:         p.selected.network,
+		NetworkError:    networkError,
 	}
 }
 

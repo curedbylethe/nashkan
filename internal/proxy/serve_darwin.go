@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/curedbylethe/nashkan/internal/domainrules"
+	"github.com/curedbylethe/nashkan/internal/netpath"
 )
 
 type serverConfig struct {
@@ -34,6 +36,7 @@ type liveServer struct {
 	watchDone   <-chan struct{}
 	serveErr    chan error
 	controlErr  chan error
+	stopNetwork func()
 	wg          sync.WaitGroup
 	closeOnce   sync.Once
 }
@@ -127,6 +130,9 @@ func (ls *liveServer) Status() Status {
 
 func (ls *liveServer) Close() error {
 	ls.closeOnce.Do(func() {
+		if ls.stopNetwork != nil {
+			ls.stopNetwork()
+		}
 		ls.watchCancel()
 		<-ls.watchDone
 		ls.proxy.closeAllTunnels()
@@ -137,8 +143,9 @@ func (ls *liveServer) Close() error {
 	return nil
 }
 
-// Serve routes HTTPS for the enabled hosts in the rules file through one
-// physical interface, until the listener fails. It prints the proxy and PAC URLs to out.
+// Serve routes HTTPS for the enabled hosts in the rules file through the
+// physical network, until the listener fails. It prints the proxy and PAC URLs
+// to out. An empty interfaceName or resolverIP is discovered and kept current.
 func Serve(out io.Writer, rulesPath, interfaceName, resolverIP string, port uint16) error {
 	return ServeContext(context.Background(), out, rulesPath, interfaceName, resolverIP, port)
 }
@@ -172,42 +179,101 @@ func startConfiguredServer(ctx context.Context, out io.Writer, rulesPath, interf
 	if _, err := domainrules.Read(rulesPath); err != nil {
 		return nil, err
 	}
-	iface, err := net.InterfaceByName(interfaceName)
-	if err != nil {
-		return nil, err
+	if interfaceName != "" {
+		iface, err := net.InterfaceByName(interfaceName)
+		if err != nil {
+			return nil, err
+		}
+		if iface.Flags&net.FlagLoopback != 0 {
+			return nil, errors.New("choose a physical interface, not loopback")
+		}
 	}
-	if iface.Flags&net.FlagLoopback != 0 {
-		return nil, errors.New("choose a physical interface, not loopback")
-	}
-	dnsIP, err := netip.ParseAddr(resolverIP)
-	if err != nil || dnsIP.IsUnspecified() || dnsIP.IsLoopback() || dnsIP.IsMulticast() ||
-		(dnsIP.IsLinkLocalUnicast() && dnsIP.Zone() != iface.Name) ||
-		(dnsIP.Zone() != "" && dnsIP.Zone() != iface.Name) {
-		return nil, errors.New("provide the physical network's DNS resolver as an IP address (with the interface zone for link-local IPv6)")
+	var resolver netip.Addr
+	if resolverIP != "" {
+		var err error
+		if resolver, err = netip.ParseAddr(resolverIP); err != nil {
+			return nil, fmt.Errorf("resolver: %w", err)
+		}
+		// Without -interface, the zone is compared with each discovered interface.
+		if err := netpath.CheckResolver(resolver, cmp.Or(interfaceName, resolver.Zone())); err != nil {
+			return nil, err
+		}
 	}
 
-	direct := net.Dialer{Timeout: 2 * time.Second, Control: bindInterface(iface.Index)}
 	ordinary := net.Dialer{Timeout: 2 * time.Second}
-	resolver := &net.Resolver{
-		PreferGo: true,
-		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			conn, err := direct.DialContext(ctx, network, netip.AddrPortFrom(dnsIP, 53).String())
-			if err == nil {
-				log.Printf("selected DNS %s interface=%s local=%s resolver=%s", network, iface.Name, conn.LocalAddr(), conn.RemoteAddr())
-			}
-			return conn, err
-		},
-	}
-
-	return startServer(ctx, serverConfig{
+	cfg := serverConfig{
 		out:       out,
 		rulesPath: rulesPath,
 		port:      port,
-		selected: upstream{label: "selected interface=" + iface.Name,
-			resolve: resolver.LookupNetIP, dial: direct.DialContext},
+		selected:  upstream{label: "selected", err: errors.New("the physical network is not known yet")},
 		ordinary: upstream{label: "ordinary",
 			resolve: net.DefaultResolver.LookupNetIP, dial: ordinary.DialContext},
+	}
+	if interfaceName != "" && resolverIP != "" {
+		iface, err := net.InterfaceByName(interfaceName)
+		if err != nil {
+			return nil, err
+		}
+		cfg.selected = selectedUpstream(netpath.Path{Interface: iface.Name, Index: iface.Index}, resolver)
+		cfg.selected.network = fmt.Sprintf("%s, DNS %s, set with -interface and -resolver", iface.Name, resolver)
+		return startServer(ctx, cfg)
+	}
+
+	ls, err := startServer(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	networkCtx, cancel := context.WithCancel(ctx)
+	done, err := netpath.Watch(networkCtx, interfaceName, resolverIP == "", func(path netpath.Path, err error) {
+		if err == nil && resolver.IsValid() {
+			path.Resolvers = []netip.Addr{resolver}
+			err = netpath.CheckResolver(resolver, path.Interface)
+		}
+		if err != nil {
+			ls.proxy.setSelected(upstream{label: "selected", err: err})
+			return
+		}
+		ls.proxy.setSelected(selectedUpstream(path, resolver))
 	})
+	if err != nil {
+		cancel()
+		_ = ls.Close()
+		return nil, err
+	}
+	ls.stopNetwork = func() {
+		cancel()
+		<-done
+	}
+	return ls, nil
+}
+
+// selectedUpstream scopes DNS and connections to path. A manual resolver gets
+// direct queries. Otherwise the system resolver asks the network's own server.
+func selectedUpstream(path netpath.Path, manual netip.Addr) upstream {
+	direct := net.Dialer{Timeout: 2 * time.Second, Control: bindInterface(path.Index)}
+	up := upstream{
+		label:   "selected interface=" + path.Interface,
+		network: path.String(),
+		dial:    direct.DialContext,
+		resolve: func(ctx context.Context, _, host string) ([]netip.Addr, error) {
+			log.Printf("selected DNS interface=%s via the system resolver", path.Interface)
+			return path.Lookup(ctx, host)
+		},
+	}
+	if manual.IsValid() {
+		resolver := &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				conn, err := direct.DialContext(ctx, network, netip.AddrPortFrom(manual, 53).String())
+				if err == nil {
+					log.Printf("selected DNS %s interface=%s local=%s resolver=%s", network, path.Interface, conn.LocalAddr(), conn.RemoteAddr())
+				}
+				return conn, err
+			},
+		}
+		up.resolve = resolver.LookupNetIP
+	}
+	return up
 }
 
 func (ls *liveServer) servePAC(ctx context.Context, pac *pacServer, publish func(string) error, withdraw func()) error {
