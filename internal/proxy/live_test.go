@@ -226,9 +226,14 @@ func TestLiveInvalidMissingAndUnreadableFiles(t *testing.T) {
 		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), func(a string) { dials <- a }),
 	)
 	origDigest := ls.Status().RulesDigest
+	var lastError string
 
 	assertStillGood := func(label string) {
 		t.Helper()
+		waitForCondition(t, 2*time.Second, func() bool {
+			st, err := QueryStatus(context.Background(), rulesPath)
+			return err == nil && st.RulesDigest == origDigest && st.LastError != "" && st.LastError != lastError
+		}, label+": watcher did not report a new error")
 		st, err := RequestReload(context.Background(), rulesPath)
 		if err == nil {
 			t.Fatalf("%s: expected reload error", label)
@@ -236,6 +241,7 @@ func TestLiveInvalidMissingAndUnreadableFiles(t *testing.T) {
 		if st.RulesDigest != origDigest || st.LastError == "" {
 			t.Fatalf("%s: unexpected status %+v", label, st)
 		}
+		lastError = st.LastError
 		conn, _, resp := openConnect(t, ls.Addr(), "good.test", "")
 		_ = conn.Close()
 		if resp.StatusCode != 200 || <-dials != "192.0.2.1:443" {
@@ -270,11 +276,67 @@ func TestLiveInvalidMissingAndUnreadableFiles(t *testing.T) {
 		}
 	}
 
-	// Restoring valid content clears LastError via watcher or reload.
+	// Restoring valid content clears LastError via the watcher.
 	waitForCondition(t, 2*time.Second, func() bool {
 		st, err := QueryStatus(context.Background(), rulesPath)
 		return err == nil && st.RulesDigest == origDigest && st.LastError == ""
 	}, "LastError did not clear after restoring valid rules file")
+}
+
+func TestRulesWatcherDoesNotRetryUnchangedUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can open unreadable rules")
+	}
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rulesPath, []byte("{}"), 0000); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	changed := make(chan struct{}, 1)
+	done, err := startRulesWatcher(ctx, rulesPath, func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case <-changed:
+		t.Fatal("watcher retried unchanged unreadable rules")
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := os.Chmod(rulesPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watcher missed restored permissions")
+	}
+}
+
+func TestControlClientRejectsSymlinkDirectory(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "nashkan-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("TMPDIR", dir)
+	rulesPath := filepath.Join(dir, "rules.json")
+	sockPath, err := ControlSocketPath(rulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Dir(sockPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := QueryStatus(context.Background(), rulesPath); err == nil || !strings.Contains(err.Error(), "must be a real directory") {
+		t.Fatalf("QueryStatus error = %v, want invalid control directory", err)
+	}
 }
 
 func TestLiveRestartStaleSocketAndDuplicateProxy(t *testing.T) {
@@ -291,7 +353,10 @@ func TestLiveRestartStaleSocketAndDuplicateProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldDigest := ls1.Status().RulesDigest
-	sockPath := ls1.sockPath
+	sockPath, err := ControlSocketPath(rulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Starting a second proxy for the same rules file fails.
 	if lsDup, err := startServer(context.Background(), serverConfig{rulesPath: rulesPath, selected: sel, ordinary: ord}); err == nil {
@@ -328,7 +393,39 @@ func TestLiveRestartStaleSocketAndDuplicateProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ls2 := startTestLiveServer(t, rulesPath, sel, ord)
+	type startResult struct {
+		server *liveServer
+		err    error
+	}
+	const starters = 8
+	start := make(chan struct{})
+	results := make(chan startResult, starters)
+	for range starters {
+		go func() {
+			<-start
+			server, err := startServer(context.Background(), serverConfig{rulesPath: rulesPath, selected: sel, ordinary: ord})
+			results <- startResult{server, err}
+		}()
+	}
+	close(start)
+	var ls2 *liveServer
+	for range starters {
+		result := <-results
+		if result.err != nil {
+			if !strings.Contains(result.err.Error(), "already running") {
+				t.Errorf("unexpected concurrent startup error: %v", result.err)
+			}
+			continue
+		}
+		t.Cleanup(func() { _ = result.server.Close() })
+		if ls2 != nil {
+			t.Error("multiple proxies started over one stale socket")
+		}
+		ls2 = result.server
+	}
+	if ls2 == nil {
+		t.Fatal("no proxy started over stale socket")
+	}
 	st, err := QueryStatus(context.Background(), rulesPath)
 	if err != nil {
 		t.Fatal(err)
@@ -338,11 +435,11 @@ func TestLiveRestartStaleSocketAndDuplicateProxy(t *testing.T) {
 	}
 
 	// Socket permissions must remain 0600 and directory 0700.
-	info, err := os.Lstat(ls2.sockPath)
+	info, err := os.Lstat(sockPath)
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("control socket perm = %v, err=%v", info, err)
 	}
-	dirInfo, err := os.Lstat(filepath.Dir(ls2.sockPath))
+	dirInfo, err := os.Lstat(filepath.Dir(sockPath))
 	if err != nil || dirInfo.Mode().Perm() != 0700 {
 		t.Fatalf("control dir perm = %v, err=%v", dirInfo, err)
 	}
@@ -514,6 +611,17 @@ func TestControlSocketPathStaysShortForDeepPaths(t *testing.T) {
 		t.Fatalf("QueryStatus on deep path failed: %v", err)
 	}
 	_ = ls
+
+	t.Run("long temporary directory", func(t *testing.T) {
+		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), strings.Repeat("t", maxUnixSocketPath)))
+		sockPath, err := ControlSocketPath(rulesPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(sockPath, "/tmp/nashkan-") || len(sockPath) > maxUnixSocketPath {
+			t.Fatalf("expected short fallback socket path, got %q", sockPath)
+		}
+	})
 }
 
 func TestControlSocketPathRelativeAndDifferentDirectories(t *testing.T) {
