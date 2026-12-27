@@ -10,6 +10,11 @@ import (
 type hostRules map[string]bool
 
 func (rules hostRules) pacURL(proxyAddress string) string {
+	return "data:application/x-ns-proxy-autoconfig;base64," +
+		base64.StdEncoding.EncodeToString([]byte(rules.pacScript(proxyAddress)))
+}
+
+func (rules hostRules) pacScript(proxyAddress string) string {
 	var hosts []string
 	for host, enabled := range rules {
 		if enabled {
@@ -20,6 +25,7 @@ func (rules hostRules) pacURL(proxyAddress string) string {
 
 	var script strings.Builder
 	script.WriteString("function FindProxyForURL(url, host) {\n")
+	script.WriteString("  if (!/^https:/i.test(url)) return 'DIRECT';\n")
 	script.WriteString("  host = host.toLowerCase().replace(/\\.$/, '');\n")
 	if len(hosts) > 0 {
 		script.WriteString("  switch (host) {\n")
@@ -29,6 +35,5 @@ func (rules hostRules) pacURL(proxyAddress string) string {
 		fmt.Fprintf(&script, "      return %q;\n  }\n", "PROXY "+proxyAddress)
 	}
 	script.WriteString("  return 'DIRECT';\n}\n")
-	return "data:application/x-ns-proxy-autoconfig;base64," +
-		base64.StdEncoding.EncodeToString([]byte(script.String()))
+	return script.String()
 }

@@ -3,6 +3,7 @@ package proxy
 import (
 	"encoding/base64"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,5 +52,25 @@ func TestInvalidRules(t *testing.T) {
 		if _, err := domainrules.Read(path); err == nil {
 			t.Errorf("accepted invalid rules %s", raw)
 		}
+	}
+}
+
+func TestPACRoutesOnlyEnabledHTTPS(t *testing.T) {
+	script := hostRules{"selected.test": true, "disabled.test": false}.pacScript("127.0.0.1:8080")
+	script += `
+function run() {
+  return [
+    FindProxyForURL("https://selected.test/", "SELECTED.test."),
+    FindProxyForURL("http://selected.test/", "selected.test"),
+    FindProxyForURL("https://disabled.test/", "disabled.test"),
+    FindProxyForURL("https://other.test/", "other.test")
+  ].join("|");
+}
+`
+	cmd := exec.Command("/usr/bin/osascript", "-l", "JavaScript", "-")
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "PROXY 127.0.0.1:8080|DIRECT|DIRECT|DIRECT" {
+		t.Fatalf("PAC evaluation: %s (%v)", out, err)
 	}
 }
