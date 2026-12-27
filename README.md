@@ -75,8 +75,11 @@ interface zone to a link-local IPv6 resolver address.
 Keep the process running. It prints a loopback `proxy=` URL and an inline
 `pac=` URL from the same rule snapshot. Selected DNS and HTTPS sockets use
 the configured interface. The browser verifies the origin's TLS certificate
-through the CONNECT tunnel. The proxy supports DNS hostnames and HTTPS on
-port 443.
+through the CONNECT tunnel. The proxy supports DNS hostnames with public addresses and HTTPS on port 443.
+For private HTTPS services in a fixed-proxy profile, add those hostnames to
+the profile's bypass list so the browser uses the normal system route.
+Plain HTTP sent to the proxy returns an error. This applies to the fixed
+profile and to enabled hostnames in the PAC.
 
 ### Use a dedicated cmux browser profile
 
@@ -133,3 +136,5 @@ navigation. To exercise a scoped-path failure, use a test resolver that
 cannot answer on the chosen interface and check the tunnel error and proxy
 log. Keep VPN policy in force and keep raw addresses and profile details in
 local logs.
+
+See [the cmux verification results](browser-results.md) for the tested setup.
