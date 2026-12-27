@@ -93,6 +93,10 @@ func (s Store) Update(operation Operation, input string) (host string, changed b
 	}
 	s.Path = path
 
+	if _, err := regularFileMode(s.Path); err != nil {
+		return host, false, err
+	}
+
 	lockPath := filepath.Join(filepath.Dir(s.Path), "."+filepath.Base(s.Path)+".lock")
 	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -109,16 +113,9 @@ func (s Store) Update(operation Operation, input string) (host string, changed b
 		return host, false, fmt.Errorf("lock rules: %w", err)
 	}
 
-	mode := os.FileMode(0600)
-	info, err := os.Lstat(s.Path)
-	switch {
-	case err == nil:
-		if !info.Mode().IsRegular() {
-			return host, false, fmt.Errorf("%q must be a regular file; pass the actual rules file path", s.Path)
-		}
-		mode = info.Mode().Perm()
-	case !errors.Is(err, os.ErrNotExist):
-		return host, false, fmt.Errorf("inspect rules: %w", err)
+	mode, err := regularFileMode(s.Path)
+	if err != nil {
+		return host, false, err
 	}
 
 	rules, err := s.read()
@@ -152,6 +149,21 @@ func (s Store) Update(operation Operation, input string) (host string, changed b
 		return host, false, fmt.Errorf("save %q: %w", s.Path, err)
 	}
 	return host, true, nil
+}
+
+func regularFileMode(path string) (os.FileMode, error) {
+	info, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		if !info.Mode().IsRegular() {
+			return 0, fmt.Errorf("%q must be a regular file; pass the actual rules file path", path)
+		}
+		return info.Mode().Perm(), nil
+	case errors.Is(err, os.ErrNotExist):
+		return 0600, nil
+	default:
+		return 0, fmt.Errorf("inspect rules: %w", err)
+	}
 }
 
 func (s Store) save(rules map[string]bool, mode os.FileMode) error {

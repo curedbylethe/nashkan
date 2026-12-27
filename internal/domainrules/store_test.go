@@ -1,9 +1,11 @@
 package domainrules
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -79,5 +81,37 @@ func TestPathAliasesUseTheSameLock(t *testing.T) {
 	entries, err := (Store{Path: path}).List()
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("canonical store sees %v, err = %v", entries, err)
+	}
+}
+
+func TestNonRegularPathDoesNotCreateLock(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "targetdir")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := (Store{Path: dir}).Update(Add, "a.example")
+	if err == nil || !strings.Contains(err.Error(), "must be a regular file") {
+		t.Fatalf("directory target error = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(root, ".targetdir.lock")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("directory target lock stat err = %v, want ErrNotExist", statErr)
+	}
+
+	dangling := filepath.Join(root, "dangling.json")
+	if err := os.Symlink(filepath.Join(root, "missing.json"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = (Store{Path: dangling}).Update(Add, "a.example")
+	if err == nil || !strings.Contains(err.Error(), "must be a regular file") {
+		t.Fatalf("dangling symlink error = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(root, ".dangling.json.lock")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("dangling symlink lock stat err = %v, want ErrNotExist", statErr)
+	}
+
+	_, _, err = (Store{Path: "/"}).Update(Add, "a.example")
+	if err == nil || !strings.Contains(err.Error(), "must be a regular file") {
+		t.Fatalf("root directory error = %v", err)
 	}
 }
