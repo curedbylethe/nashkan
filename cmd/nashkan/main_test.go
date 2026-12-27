@@ -73,6 +73,8 @@ func TestCommandLifecycle(t *testing.T) {
 		{[]string{"list"}, 0, "a.example\tenabled\nz.example\tdisabled\n", ""},
 		{[]string{"remove", "a.example"}, 0, "", "No running proxy found"},
 		{[]string{"enable", "a.example"}, 1, "", "add it first"},
+		{[]string{"add", "www.b.example"}, 0, "", "enabled b.example and its subdomains"},
+		{[]string{"remove", "b.example"}, 0, "", "No running proxy found"},
 		{[]string{"add", "https://a.example"}, 1, "", "without a scheme"},
 		{[]string{"remove"}, 2, "", "Usage"},
 		{[]string{"status", "extra"}, 2, "", "Usage"},

@@ -72,7 +72,7 @@ func TestConnectRoutes(t *testing.T) {
 	origin := startEchoOrigin(t)
 	selectedIP := "192.0.2.1:443"
 	ordinaryIP := "192.0.2.2:443"
-	initial := map[string]bool{"selected.test": true, "disabled.test": false, "fail.test": true, "unreachable.test": true}
+	initial := map[string]bool{"selected.test": true, "except.selected.test": false, "disabled.test": false, "fail.test": true, "unreachable.test": true}
 	selectedResolve := func(_ context.Context, _, host string) ([]netip.Addr, error) {
 		if host == "fail.test." {
 			return nil, fmt.Errorf("resolver unavailable")
@@ -89,7 +89,8 @@ func TestConnectRoutes(t *testing.T) {
 		wantErrText       string
 	}{
 		{"SELECTED.test.", selectedIP, 200, ""},
-		{"www.selected.test", ordinaryIP, 200, ""},
+		{"www.selected.test", selectedIP, 200, ""},
+		{"a.except.selected.test", ordinaryIP, 200, ""},
 		{"notselected.test", ordinaryIP, 200, ""},
 		{"disabled.test", ordinaryIP, 200, ""},
 		{"fail.test", "", 502, "resolver unavailable"},
@@ -183,17 +184,17 @@ func TestApplyRulesClosesMismatchedTunnels(t *testing.T) {
 	server := httptest.NewServer(p)
 	defer server.Close()
 
-	disableConn, disableReader, resp := openConnect(t, server.Listener.Addr().String(), "disable.test", "")
+	disableConn, disableReader, resp := openConnect(t, server.Listener.Addr().String(), "cdn.disable.test", "")
 	defer disableConn.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("disable.test status = %d", resp.StatusCode)
 	}
-	keepConn, keepReader, resp := openConnect(t, server.Listener.Addr().String(), "keep.test", "")
+	keepConn, keepReader, resp := openConnect(t, server.Listener.Addr().String(), "cdn.keep.test", "")
 	defer keepConn.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("keep.test status = %d", resp.StatusCode)
 	}
-	enableConn, enableReader, resp := openConnect(t, server.Listener.Addr().String(), "enable.test", "")
+	enableConn, enableReader, resp := openConnect(t, server.Listener.Addr().String(), "cdn.enable.test", "")
 	defer enableConn.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("enable.test status = %d", resp.StatusCode)
@@ -228,7 +229,7 @@ func TestApplyRulesClosesMismatchedTunnels(t *testing.T) {
 	}
 
 	// New request for disabled host takes the ordinary route and succeeds.
-	reopen, reopenReader, resp := openConnect(t, server.Listener.Addr().String(), "disable.test", "ok")
+	reopen, reopenReader, resp := openConnect(t, server.Listener.Addr().String(), "cdn.disable.test", "ok")
 	defer reopen.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("disabled host reopen status = %d", resp.StatusCode)
