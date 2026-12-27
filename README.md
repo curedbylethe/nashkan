@@ -62,8 +62,20 @@ removed. `list` prints one tab-separated hostname and state per line in
 hostname order. Feedback goes to standard error. Invalid commands and failed
 edits return a nonzero exit status.
 
-After saving changes, [restart the proxy and refresh the browser connection
-or PAC configuration](#use-a-dedicated-cmux-browser-profile).
+Open the interactive list in a terminal to manage the same file.
+
+```sh
+/tmp/nashkan -rules rules.json tui
+```
+
+Use ↑ and ↓ to select a domain, `a` to add one, `e` to enable it, `d` to
+disable it, and `r` to confirm removal. Enter saves a new domain and Esc
+cancels the prompt. Press `f` to read changes saved by another process and
+`q` to quit.
+
+After saving changes, restart the proxy. For [cmux](#use-a-dedicated-cmux-browser-profile),
+update the profile URL and open a fresh tab. For [PAC browsers](#use-a-browser-that-accepts-a-pac-url),
+relaunch with the new PAC URL.
 
 ## Split browser HTTPS by hostname
 
