@@ -1,52 +1,44 @@
-package main
+package proxy
 
 import (
 	"context"
-	"flag"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"syscall"
 	"time"
 
 	"github.com/curedbylethe/nashkan/internal/domainrules"
 )
 
-func main() {
-	rulesPath := flag.String("rules", "", "JSON file mapping hostnames to enabled states")
-	interfaceName := flag.String("interface", "", "physical interface for selected hosts (for example en0)")
-	resolverIP := flag.String("resolver", "", "IP address of the physical network's DNS resolver")
-	port := flag.Uint("port", 0, "loopback port (0 chooses a free port)")
-	flag.Parse()
-	if flag.NArg() != 0 || *rulesPath == "" || *interfaceName == "" || *resolverIP == "" || *port > 65535 {
-		flag.Usage()
-		os.Exit(2)
-	}
-
-	rules, err := domainrules.Read(*rulesPath)
+// Serve routes HTTPS for the enabled hosts in the rules file through one
+// physical interface, until the listener fails. It prints the proxy and PAC URLs to out.
+func Serve(out io.Writer, rulesPath, interfaceName, resolverIP string, port uint16) error {
+	rules, err := domainrules.Read(rulesPath)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-	iface, err := net.InterfaceByName(*interfaceName)
+	iface, err := net.InterfaceByName(interfaceName)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if iface.Flags&net.FlagLoopback != 0 {
-		log.Fatal("choose a physical interface, not loopback")
+		return errors.New("choose a physical interface, not loopback")
 	}
-	dnsIP, err := netip.ParseAddr(*resolverIP)
+	dnsIP, err := netip.ParseAddr(resolverIP)
 	if err != nil || dnsIP.IsUnspecified() || dnsIP.IsLoopback() || dnsIP.IsMulticast() ||
 		(dnsIP.IsLinkLocalUnicast() && dnsIP.Zone() != iface.Name) ||
 		(dnsIP.Zone() != "" && dnsIP.Zone() != iface.Name) {
-		log.Fatal("provide the physical network's DNS resolver as an IP address (with the interface zone for link-local IPv6)")
+		return errors.New("provide the physical network's DNS resolver as an IP address (with the interface zone for link-local IPv6)")
 	}
 
-	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", *port))
+	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	direct := net.Dialer{Timeout: 2 * time.Second, Control: bindInterface(iface.Index)}
 	ordinary := net.Dialer{Timeout: 2 * time.Second}
@@ -72,9 +64,9 @@ func main() {
 		},
 	}
 
-	fmt.Printf("proxy=http://%s\n", listener.Addr())
-	fmt.Printf("pac=%s\n", hostRules(rules).pacURL(listener.Addr().String()))
-	log.Fatal(server.Serve(listener))
+	fmt.Fprintf(out, "proxy=http://%s\n", listener.Addr())
+	fmt.Fprintf(out, "pac=%s\n", hostRules(rules).pacURL(listener.Addr().String()))
+	return server.Serve(listener)
 }
 
 func bindInterface(index int) func(string, string, syscall.RawConn) error {
