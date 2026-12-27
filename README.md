@@ -95,9 +95,24 @@ nashkan add api.example.com
 nashkan disable api.example.com
 ```
 
-Do this for internal names that only work through the VPN. They fail while an
-enabled rule covers them, because Nashkan looks them up on the physical network
-and refuses private addresses.
+To create a new exception for a name such as `www.example.com`, edit
+`rules.json` directly. Add an explicit entry for the full name with the value
+`false` and keep the other entries. For example, a file with only the enabled
+parent and the disabled exception looks like this.
+
+```json
+{
+  "example.com": true,
+  "www.example.com": false
+}
+```
+
+Once the entry exists, you can enable, disable, or remove it from either
+interface.
+
+Add exceptions for internal names that only work through the VPN. They fail
+while an enabled rule covers them, because Nashkan looks them up on the
+physical network and refuses private addresses.
 
 A page can also load files from unrelated domains, which need their own rules.
 If an enabled site is slow or incomplete, one of those domains may not answer
