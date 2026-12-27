@@ -3,6 +3,7 @@ package domainrules
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,6 +180,37 @@ func TestDigestAndUpdateResult(t *testing.T) {
 
 	if added == seen["empty"] || disabled == added || disabled == seen["empty"] || removed != seen["empty"] {
 		t.Fatalf("unexpected digest transitions: %v", seen)
+	}
+}
+
+func TestAddDropsWWW(t *testing.T) {
+	store := Store{Path: filepath.Join(t.TempDir(), "rules.json")}
+	if err := os.WriteFile(store.Path, []byte(`{"www.old.example":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		op          Operation
+		input, host string
+		fails       bool
+	}{
+		{Add, "WWW.new.example.", "new.example", false},
+		{Add, "www.new.example", "new.example", true},
+		{Add, "www.old.example", "www.old.example", true},
+		{Enable, "www.old.example", "www.old.example", false},
+		{Remove, "www.old.example", "www.old.example", false},
+		{Add, "www.old.example", "old.example", false},
+		{Remove, "www.old.example", "www.old.example", true},
+		{Add, "www.com", "www.com", false},
+		{Add, "www.10.0.0.1", "www.10.0.0.1", false},
+	} {
+		res, err := store.Update(step.op, step.input)
+		if res.Host != step.host || (err != nil) != step.fails {
+			t.Errorf("%s %s: host %q, err = %v", step.op, step.input, res.Host, err)
+		}
+	}
+	want := map[string]bool{"new.example": true, "old.example": true, "www.com": true, "www.10.0.0.1": true}
+	if rules, err := Read(store.Path); err != nil || !maps.Equal(rules, want) {
+		t.Fatalf("saved %v, err = %v", rules, err)
 	}
 }
 

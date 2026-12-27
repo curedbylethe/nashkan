@@ -226,7 +226,7 @@ func (p *proxy) beginTunnel(ctx context.Context, host string) (*trackedTunnel, u
 	}
 	path := PathOrdinary
 	up := p.ordinary
-	if p.snapshot.rules[host] {
+	if p.snapshot.rules.selected(host) {
 		path = PathSelected
 		up = p.selected
 	}
@@ -287,7 +287,7 @@ func (p *proxy) applyRules(rules map[string]bool) (changed bool, closed int, had
 	digest = next.digest
 	var toClose []*trackedTunnel
 	for host, byHost := range p.tunnels {
-		enabled := next.rules[host]
+		enabled := next.rules.selected(host)
 		for _, tunnel := range byHost {
 			if (tunnel.path == PathSelected && !enabled) || (tunnel.path == PathOrdinary && enabled) {
 				toClose = append(toClose, tunnel)

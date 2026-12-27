@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,22 +56,42 @@ func TestInvalidRules(t *testing.T) {
 	}
 }
 
-func TestPACRoutesOnlyEnabledHTTPS(t *testing.T) {
-	script := hostRules{"selected.test": true, "disabled.test": false}.pacScript("127.0.0.1:8080")
-	script += `
-function run() {
-  return [
-    FindProxyForURL("https://selected.test/", "SELECTED.test."),
-    FindProxyForURL("http://selected.test/", "selected.test"),
-    FindProxyForURL("https://disabled.test/", "disabled.test"),
-    FindProxyForURL("https://other.test/", "other.test")
-  ].join("|");
-}
-`
+func TestPACAndProxyAgreeOnRoutes(t *testing.T) {
+	rules := hostRules{
+		"selected.test": true, "except.selected.test": false, "back.except.selected.test": true,
+		"disabled.test": false, "on.disabled.test": true,
+	}
+	const viaProxy = "PROXY 127.0.0.1:8080"
+	var calls, want []string
+	for _, tc := range []struct{ host, route string }{
+		{"selected.test", viaProxy},
+		{"cdn.selected.test", viaProxy},
+		{"a.b.selected.test", viaProxy},
+		{"notselected.test", "DIRECT"},
+		{"selected.test.other", "DIRECT"},
+		{"test", "DIRECT"},
+		{"except.selected.test", "DIRECT"},
+		{"a.except.selected.test", "DIRECT"},
+		{"a.back.except.selected.test", viaProxy},
+		{"disabled.test", "DIRECT"},
+		{"a.disabled.test", "DIRECT"},
+		{"a.on.disabled.test", viaProxy},
+		{"other.test", "DIRECT"},
+	} {
+		if got := rules.selected(tc.host); got != (tc.route == viaProxy) {
+			t.Errorf("selected(%q) = %v", tc.host, got)
+		}
+		calls = append(calls, fmt.Sprintf("FindProxyForURL('https://%s/', %q)", tc.host, tc.host))
+		want = append(want, tc.route)
+	}
+	calls = append(calls, `FindProxyForURL("https://cdn.selected.test/", "CDN.Selected.test.")`, `FindProxyForURL("http://selected.test/", "selected.test")`)
+	want = append(want, viaProxy, "DIRECT")
+
+	script := rules.pacScript("127.0.0.1:8080") + "function run() { return [" + strings.Join(calls, ",") + "].join('|'); }"
 	cmd := exec.Command("/usr/bin/osascript", "-l", "JavaScript", "-")
 	cmd.Stdin = strings.NewReader(script)
 	out, err := cmd.CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "PROXY 127.0.0.1:8080|DIRECT|DIRECT|DIRECT" {
-		t.Fatalf("PAC evaluation: %s (%v)", out, err)
+	if err != nil || strings.TrimSpace(string(out)) != strings.Join(want, "|") {
+		t.Fatalf("PAC evaluation: %s (%v)\nwant %s", out, err, strings.Join(want, "|"))
 	}
 }
