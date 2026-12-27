@@ -29,17 +29,20 @@ func TestPublisherValidatesAndStopsOnConflict(t *testing.T) {
 		name, input string
 		want        string
 		valid       bool
+		disconnect  bool
 	}{
-		{"loopback", url, conflict.Error(), true},
-		{"external", strings.Replace(url, "127.0.0.1", "127.0.0.2", 1), "invalid loopback PAC address", false},
-		{"port", strings.Replace(url, "8080", "99999", 1), "invalid loopback PAC port", false},
-		{"oversized", strings.Repeat("x", 300), "buffer full", false},
+		{"conflict", url, conflict.Error(), true, false},
+		{"worker shutdown", url, "EOF", true, true},
+		{"external", strings.Replace(url, "127.0.0.1", "127.0.0.2", 1), "invalid loopback PAC address", false, false},
+		{"port", strings.Replace(url, "8080", "99999", 1), "invalid loopback PAC port", false, false},
+		{"oversized", strings.Repeat("x", 300), "buffer full", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parent, worker := net.Pipe()
 			defer worker.Close()
 			done := make(chan error, 1)
 			called := 0
+			withdrawn := false
 			go func() {
 				defer parent.Close()
 				done <- awaitPAC(parent, func(got string) error {
@@ -51,7 +54,7 @@ func TestPublisherValidatesAndStopsOnConflict(t *testing.T) {
 						return conflict
 					}
 					return nil
-				})
+				}, func() { withdrawn = true })
 			}()
 			_ = worker.SetDeadline(time.Now().Add(time.Second))
 			_, _ = io.WriteString(worker, tc.input+"\n")
@@ -60,10 +63,17 @@ func TestPublisherValidatesAndStopsOnConflict(t *testing.T) {
 				if _, err := io.ReadFull(worker, ack[:]); err != nil || ack[0] != 1 {
 					t.Fatalf("missing acknowledgment: %v", err)
 				}
-				_, _ = io.WriteString(worker, tc.input+"\n")
+				if tc.disconnect {
+					_ = worker.Close()
+				} else {
+					_, _ = io.WriteString(worker, tc.input+"\n")
+				}
 			}
 			if err := <-done; err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("publisher error = %v, want %q", err, tc.want)
+			}
+			if !withdrawn {
+				t.Fatal("publisher returned before withdrawing its entry")
 			}
 			if !tc.valid && called != 0 {
 				t.Fatal("publisher accepted invalid input")

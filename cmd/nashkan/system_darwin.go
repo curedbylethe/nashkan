@@ -230,12 +230,13 @@ func runSystem(ctx context.Context, out, errOut io.Writer, rulesPath, iface, res
 		}
 		current, currentURL = pacURL, url
 		return nil
+	}, func() {
+		// Release the session before waiting for the worker. configd also releases it on SIGKILL.
+		C.CFRelease(C.CFTypeRef(store))
+		if currentURL != 0 {
+			C.CFRelease(C.CFTypeRef(currentURL))
+		}
 	})
-	// Release the session before waiting for the worker. configd also releases it on SIGKILL.
-	C.CFRelease(C.CFTypeRef(store))
-	if currentURL != 0 {
-		C.CFRelease(C.CFTypeRef(currentURL))
-	}
 	_ = channel.Close()
 	timer := time.AfterFunc(publisherTimeout, func() { _ = cmd.Process.Kill() })
 	defer timer.Stop()
@@ -286,7 +287,8 @@ func startSystemWorker(out, errOut io.Writer, account *user.User, uid, gid uint3
 	return cmd, conn, nil
 }
 
-func awaitPAC(conn net.Conn, publish func(string) error) error {
+func awaitPAC(conn net.Conn, publish func(string) error, withdraw func()) error {
+	defer withdraw()
 	input := bufio.NewReaderSize(conn, 256)
 	for {
 		_ = conn.SetDeadline(time.Now().Add(publisherTimeout))
