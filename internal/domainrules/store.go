@@ -59,6 +59,14 @@ func (s Store) List() ([]Entry, error) {
 }
 
 func ResolvePath(path string) (string, error) {
+	if path != "" && !filepath.IsAbs(path) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		// Anchor without cleaning so an intervening symlink is resolved before any "..".
+		path = wd + string(filepath.Separator) + path
+	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err == nil || !errors.Is(err, os.ErrNotExist) {
 		return resolved, err

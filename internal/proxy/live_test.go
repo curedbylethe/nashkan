@@ -515,3 +515,50 @@ func TestControlSocketPathStaysShortForDeepPaths(t *testing.T) {
 	}
 	_ = ls
 }
+
+func TestControlSocketPathRelativeAndDifferentDirectories(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	fileA := filepath.Join(dirA, "rules.json")
+	fileB := filepath.Join(dirB, "rules.json")
+	if err := os.WriteFile(fileA, []byte(`{"a.test":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fileB, []byte(`{"a.test":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(dirA)
+	sockRelA, err := ControlSocketPath("rules.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockAbsA, err := ControlSocketPath(fileA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sockRelA != sockAbsA {
+		t.Fatalf("dirA socket mismatch: relative=%q absolute=%q", sockRelA, sockAbsA)
+	}
+
+	origin := startEchoOrigin(t)
+	startTestLiveServer(t, "rules.json",
+		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil),
+		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), nil),
+	)
+	if _, err := QueryStatus(context.Background(), fileA); err != nil {
+		t.Fatalf("QueryStatus by absolute path missed proxy started with relative path: %v", err)
+	}
+
+	t.Chdir(dirB)
+	sockRelB, err := ControlSocketPath("rules.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sockRelB == sockRelA {
+		t.Fatalf("dirB relative rules.json collided with dirA socket %q", sockRelA)
+	}
+	if _, err := QueryStatus(context.Background(), "rules.json"); !errors.Is(err, ErrProxyNotRunning) {
+		t.Fatalf("dirB QueryStatus hit dirA proxy: err=%v", err)
+	}
+}
