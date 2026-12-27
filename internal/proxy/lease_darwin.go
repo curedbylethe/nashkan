@@ -370,6 +370,8 @@ var errHelperVersion = errors.New("the installed Nashkan helper has a different 
 func (l *lease) open() error {
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: l.socket, Net: "unix"})
 	if err != nil {
+		// launchd keeps the socket open while the helper is installed for this user.
+		l.greeted = false
 		return err
 	}
 	raw, err := l.listener.SyscallConn()

@@ -283,6 +283,15 @@ func TestHelperKeepsLeaseWithTooManyHosts(t *testing.T) {
 	if state, reason := l.update(hostRules{"site.test": true}); state != StateApplied {
 		t.Fatalf("after fewer hosts: state %q, reason %q", state, reason)
 	}
+
+	// Another account can remove the helper while this agent runs.
+	l.drop()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if state, reason := l.update(hostRules{"site.test": true}); state != StateSetup {
+		t.Fatalf("helper removed: state %q, reason %q", state, reason)
+	}
 }
 
 func TestHelperWithdrawsWhenAgentStopsAnswering(t *testing.T) {
