@@ -6,7 +6,6 @@ package main
 #cgo LDFLAGS: -framework SystemConfiguration -framework CoreFoundation
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <stdlib.h>
-#include <unistd.h>
 
 static SCDynamicStoreRef openStore(void) {
 	const void *key = kSCDynamicStoreUseSessionKeys;
@@ -351,13 +350,6 @@ func systemWorker(args []string) error {
 		return err
 	}
 	defer conn.Close()
-	// Use the login user's Darwin temporary directory for the existing control socket.
-	var temp [4096]C.char
-	if n := C.confstr(C._CS_DARWIN_USER_TEMP_DIR, &temp[0], C.size_t(len(temp))); n > 0 && n <= C.size_t(len(temp)) {
-		if err := os.Setenv("TMPDIR", C.GoString(&temp[0])); err != nil {
-			return err
-		}
-	}
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithCancel(signalCtx)

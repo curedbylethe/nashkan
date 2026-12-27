@@ -17,13 +17,10 @@ import (
 	"github.com/curedbylethe/nashkan/internal/domainrules"
 )
 
-const maxUnixSocketPath = 100
-
 var ErrProxyNotRunning = errors.New("no running proxy found")
 
 // ControlSocketPath derives a private Unix socket path for a rules file.
-// It hashes the resolved path into a per-user temp directory to stay under
-// macOS's 104-byte sun_path limit.
+// The short, per-user path works across shells and sudo even when TMPDIR differs.
 func ControlSocketPath(rulesPath string) (string, error) {
 	resolved, err := domainrules.ResolvePath(rulesPath)
 	if err != nil {
@@ -32,11 +29,7 @@ func ControlSocketPath(rulesPath string) (string, error) {
 	sum := sha256.Sum256([]byte(resolved))
 	name := hex.EncodeToString(sum[:8]) + ".sock"
 	uidDir := fmt.Sprintf("nashkan-%d", os.Getuid())
-	sock := filepath.Join(os.TempDir(), uidDir, name)
-	if len(sock) > maxUnixSocketPath {
-		sock = filepath.Join("/tmp", uidDir, name)
-	}
-	return sock, nil
+	return filepath.Join("/tmp", uidDir, name), nil
 }
 
 func ensurePrivateDir(dir string) error {
@@ -159,6 +152,10 @@ func doControl(ctx context.Context, rulesPath, method, path string) (Status, err
 		}
 		return Status{}, err
 	}
+	return requestControl(ctx, sockPath, method, path)
+}
+
+func requestControl(ctx context.Context, sockPath, method, path string) (Status, error) {
 	dir := filepath.Dir(sockPath)
 	info, err := inspectControlDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
