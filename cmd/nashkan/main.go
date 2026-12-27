@@ -1,21 +1,23 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"syscall"
+	"time"
 
 	"golang.org/x/term"
 
 	"github.com/curedbylethe/nashkan/internal/domainrules"
 	"github.com/curedbylethe/nashkan/internal/proxy"
 )
-
-const browserApply = "Browser reload required. Restart the browser proxy, then update the cmux profile and open a fresh tab, or relaunch your PAC-enabled browser with the new PAC URL."
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -28,7 +30,7 @@ func run(args []string, out, errOut io.Writer) int {
 	path := flags.String("rules", defaultPath, "Path to the rules file")
 	showVersion := flags.Bool("version", false, "Print the version and exit")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui]")
+		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui|status]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] serve -interface NAME -resolver IP [-port N]")
 		flags.PrintDefaults()
@@ -77,6 +79,12 @@ func run(args []string, out, errOut io.Writer) int {
 			return 2
 		}
 		err = list(store, out)
+	case "status":
+		if flags.NArg() != 1 {
+			flags.Usage()
+			return 2
+		}
+		err = printStatus(store, out)
 	case "tui":
 		if flags.NArg() > 1 {
 			flags.Usage()
@@ -99,7 +107,9 @@ func run(args []string, out, errOut io.Writer) int {
 			serve.Usage()
 			return 2
 		}
-		err = proxy.Serve(out, *path, *interfaceName, *resolver, uint16(*port))
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		err = proxy.ServeContext(ctx, out, *path, *interfaceName, *resolver, uint16(*port))
 	case domainrules.Add, domainrules.Remove, domainrules.Enable, domainrules.Disable:
 		if flags.NArg() != 2 {
 			flags.Usage()
@@ -110,7 +120,7 @@ func run(args []string, out, errOut io.Writer) int {
 		if err == nil {
 			if res.Changed {
 				fmt.Fprintln(errOut, updateMessage(domainrules.Operation(command), res.Host))
-				fmt.Fprintln(errOut, browserApply)
+				fmt.Fprintln(errOut, syncProxyMessage(store.Path, domainrules.Operation(command), res.Digest))
 			} else {
 				fmt.Fprintf(errOut, "%s is already %s.\n", res.Host, stateLabel(command == string(domainrules.Enable)))
 			}
@@ -152,6 +162,60 @@ func unusedRulesNotice(defaultPath string) string {
 		return ""
 	}
 	return "rules.json in this folder is not used. To use it, run: nashkan -rules rules.json"
+}
+
+func printStatus(store domainrules.Store, out io.Writer) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	st, err := proxy.QueryStatus(ctx, store.Path)
+	if errors.Is(err, proxy.ErrProxyNotRunning) {
+		return fmt.Errorf("no running proxy found for %s; start nashkan serve", store.Path)
+	}
+	if err != nil {
+		return err
+	}
+	savedDigest := "unavailable"
+	inSync := false
+	if resolved, err := domainrules.ResolvePath(store.Path); err == nil {
+		if rules, err := domainrules.Read(resolved); err == nil {
+			savedDigest = domainrules.Digest(rules)
+			inSync = st.RulesDigest == savedDigest && st.LastError == ""
+		}
+	}
+	if _, err := fmt.Fprintf(out,
+		"rules_digest=%s\nsaved_digest=%s\nin_sync=%t\nrules=%d\nenabled=%d\ntunnels_selected=%d\ntunnels_ordinary=%d\n",
+		st.RulesDigest, savedDigest, inSync, st.RuleCount, st.EnabledCount, st.SelectedTunnels, st.OrdinaryTunnels,
+	); err != nil {
+		return err
+	}
+	if st.LastError != "" {
+		if _, err := fmt.Fprintf(out, "last_error=%s\n", st.LastError); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncProxyMessage(rulesPath string, operation domainrules.Operation, digest string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	st, err := proxy.RequestReload(ctx, rulesPath)
+	if errors.Is(err, proxy.ErrProxyNotRunning) {
+		return "No running proxy found for this rules file. Start nashkan serve to route saved domains; in Safari, open a new window after enabling a site."
+	}
+	if st.LastError != "" {
+		return fmt.Sprintf("Saved, but the running proxy kept its previous rules: %s", st.LastError)
+	}
+	if err != nil {
+		return fmt.Sprintf("Saved, but could not confirm with the running proxy: %v", err)
+	}
+	if st.RulesDigest != digest {
+		return "Saved, and the running proxy loaded a newer rules snapshot from another change."
+	}
+	if operation == domainrules.Disable || operation == domainrules.Remove {
+		return "Loaded by the running proxy and closed open selected tunnels. Open a fresh tab if a page shows cached content."
+	}
+	return "Loaded by the running proxy. Open a fresh tab in cmux, or a new window in Safari; inline PAC browsers still need a new PAC URL."
 }
 
 func list(store domainrules.Store, out io.Writer) error {
