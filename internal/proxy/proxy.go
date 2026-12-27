@@ -22,6 +22,13 @@ const (
 	PathOrdinary TunnelPath = "ordinary"
 )
 
+// States of the background service, from the user's point of view.
+const (
+	StateSaved   = "Saved"
+	StateApplied = "Applied to macOS"
+	StateSetup   = "Setup needed"
+)
+
 type Status struct {
 	RulesPath       string    `json:"rules_path"`
 	RulesDigest     string    `json:"rules_digest"`
@@ -33,6 +40,9 @@ type Status struct {
 	OrdinaryTunnels int       `json:"ordinary_tunnels"`
 	Network         string    `json:"network,omitempty"`
 	NetworkError    string    `json:"network_error,omitempty"`
+	// State is empty unless the background service runs this proxy.
+	State       string `json:"state,omitempty"`
+	StateReason string `json:"state_reason,omitempty"`
 }
 
 type ruleSnapshot struct {
@@ -188,6 +198,8 @@ type proxy struct {
 	mu            sync.Mutex
 	snapshot      *ruleSnapshot
 	lastError     string
+	state         string
+	stateReason   string
 	nextID        uint64
 	tunnels       map[string]map[uint64]*trackedTunnel
 	selectedCount int
@@ -348,6 +360,16 @@ func (p *proxy) reload() (Status, error) {
 	return p.status(), nil
 }
 
+func (p *proxy) setState(state, reason string) {
+	p.mu.Lock()
+	changed := state != p.state || reason != p.stateReason
+	p.state, p.stateReason = state, reason
+	p.mu.Unlock()
+	if changed {
+		log.Printf("state: %s %s", state, reason)
+	}
+}
+
 func (p *proxy) status() Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -370,6 +392,8 @@ func (p *proxy) statusLocked() Status {
 		OrdinaryTunnels: p.ordinaryCount,
 		Network:         p.selected.network,
 		NetworkError:    networkError,
+		State:           p.state,
+		StateReason:     p.stateReason,
 	}
 }
 

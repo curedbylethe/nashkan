@@ -14,15 +14,19 @@ func (rules hostRules) pacURL(proxyAddress string) string {
 		base64.StdEncoding.EncodeToString([]byte(rules.pacScript(proxyAddress)))
 }
 
-func (rules hostRules) pacScript(proxyAddress string) string {
-	var hosts []string
+func (rules hostRules) enabledHosts() []string {
+	hosts := []string{}
 	for host, enabled := range rules {
 		if enabled {
 			hosts = append(hosts, host)
 		}
 	}
 	sort.Strings(hosts)
+	return hosts
+}
 
+func (rules hostRules) pacScript(proxyAddress string) string {
+	hosts := rules.enabledHosts()
 	var script strings.Builder
 	script.WriteString("function FindProxyForURL(url, host) {\n")
 	script.WriteString("  if (!/^https:/i.test(url)) return 'DIRECT';\n")
