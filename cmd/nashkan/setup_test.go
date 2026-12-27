@@ -275,6 +275,24 @@ func TestDeleteRulesKeepsOtherFiles(t *testing.T) {
 		t.Fatalf("nothing to delete: %v", err)
 	}
 
+	shared := t.TempDir()
+	if err := os.WriteFile(filepath.Join(shared, "notes.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shared, dir); err != nil {
+		t.Fatal(err)
+	}
+	write("rules.json")
+	if err := deleteRulesFile(rules); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("linked folder: %v, err = %v", entries, err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+
 	write()
 	linked := filepath.Join(t.TempDir(), "linked.json")
 	if err := os.WriteFile(linked, []byte("{}"), 0600); err != nil {
