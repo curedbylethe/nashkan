@@ -27,6 +27,8 @@ var roles = map[string]func([]string) error{
 	helperCommand:        runHelper,
 	helperVersionCommand: checkHelperVersion,
 	agentCommand:         runAgent,
+	installCommand:       runAsRoot(service.installHelper),
+	removeCommand:        runAsRoot(func(s service, _ string) error { return s.removeHelper() }),
 }
 
 func main() {
@@ -51,6 +53,8 @@ func run(args []string, out, errOut io.Writer) int {
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui|status]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
+		fmt.Fprintln(errOut, "       nashkan setup")
+		fmt.Fprintln(errOut, "       nashkan uninstall [-delete-rules]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] serve [-interface NAME] [-resolver IP] [-port N]")
 		fmt.Fprintln(errOut, "       sudo nashkan [-rules path] system [-interface NAME] [-resolver IP] [-port N]")
 		flags.PrintDefaults()
@@ -105,6 +109,32 @@ func run(args []string, out, errOut io.Writer) int {
 			return 2
 		}
 		err = printStatus(store, out)
+	case "setup", "uninstall":
+		sub := flag.NewFlagSet("nashkan "+command, flag.ContinueOnError)
+		sub.SetOutput(errOut)
+		deleteRules := false
+		if command == "uninstall" {
+			sub.BoolVar(&deleteRules, "delete-rules", false, "Also delete your saved rules")
+		}
+		if err := sub.Parse(flags.Args()[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		if sub.NArg() != 0 {
+			sub.Usage()
+			return 2
+		}
+		if *path != defaultPath {
+			fmt.Fprintf(errOut, "nashkan: the background service always uses %s; omit -rules\n", defaultPath)
+			return 2
+		}
+		if command == "setup" {
+			err = runSetup(*path, errOut)
+		} else {
+			err = runUninstall(*path, deleteRules, errOut)
+		}
 	case "tui":
 		if flags.NArg() > 1 {
 			flags.Usage()
@@ -207,7 +237,17 @@ func printStatus(store domainrules.Store, out io.Writer) error {
 	defer cancel()
 	st, err := proxy.QueryStatus(ctx, store.Path)
 	if errors.Is(err, proxy.ErrProxyNotRunning) {
-		return fmt.Errorf("no running proxy found for %s; start nashkan serve", store.Path)
+		if !store.CreateDir {
+			return fmt.Errorf("no running proxy found for %s; start nashkan serve", store.Path)
+		}
+		state, advice := proxy.StateSetup, "run nashkan setup"
+		if serviceInstalled() {
+			state, advice = proxy.StateSaved, "macOS starts the background service again within about 10 seconds; if this message stays, run nashkan setup"
+		}
+		if _, err := fmt.Fprintf(out, "state=%s\n", state); err != nil {
+			return err
+		}
+		return fmt.Errorf("no running proxy found; %s", advice)
 	}
 	if err != nil {
 		return err
@@ -218,6 +258,19 @@ func printStatus(store domainrules.Store, out io.Writer) error {
 		if rules, err := domainrules.Read(resolved); err == nil {
 			savedDigest = domainrules.Digest(rules)
 			inSync = st.RulesDigest == savedDigest && st.LastError == ""
+		}
+	}
+	if st.State == proxy.StateApplied && !inSync {
+		st.State, st.StateReason = proxy.StateSaved, "the background service has not loaded the saved rules"
+	}
+	if st.State != "" {
+		if _, err := fmt.Fprintf(out, "state=%s\n", st.State); err != nil {
+			return err
+		}
+	}
+	if st.StateReason != "" {
+		if _, err := fmt.Fprintf(out, "state_reason=%s\n", st.StateReason); err != nil {
+			return err
 		}
 	}
 	if _, err := fmt.Fprintf(out,
@@ -249,7 +302,7 @@ func syncProxyMessage(rulesPath string, operation domainrules.Operation, digest 
 	defer cancel()
 	st, err := proxy.RequestReload(ctx, rulesPath)
 	if errors.Is(err, proxy.ErrProxyNotRunning) {
-		return "No running proxy found for this rules file. Start nashkan serve to route saved domains; in Safari, open a new window after enabling a site."
+		return "No running proxy found for this rules file. Run nashkan setup to route your default rules in the background, or start nashkan serve. In Safari, open a new window after enabling a site."
 	}
 	if st.LastError != "" {
 		return fmt.Sprintf("Saved, but the running proxy kept its previous rules: %s", st.LastError)
@@ -262,6 +315,14 @@ func syncProxyMessage(rulesPath string, operation domainrules.Operation, digest 
 	}
 	if operation == domainrules.Disable || operation == domainrules.Remove {
 		return "Loaded by the running proxy and closed open selected tunnels. Open a fresh tab if a page shows cached content."
+	}
+	switch st.State {
+	case proxy.StateApplied:
+		return "Applied to macOS. New connections use it shortly. Open a new window in Safari; pages that are already open can keep their old route."
+	case proxy.StateSetup:
+		return fmt.Sprintf("Saved. Setup needed: %s. Run nashkan setup.", st.StateReason)
+	case proxy.StateSaved:
+		return fmt.Sprintf("Saved, but not applied to macOS: %s.", st.StateReason)
 	}
 	return "Loaded by the running proxy. Open a fresh tab in cmux, or a new window in Safari; inline PAC browsers still need a new PAC URL."
 }

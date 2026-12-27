@@ -189,7 +189,7 @@ func syncProxyTUIMessage(rulesPath string, operation domainrules.Operation, dige
 	defer cancel()
 	st, err := proxy.RequestReload(ctx, rulesPath)
 	if errors.Is(err, proxy.ErrProxyNotRunning) {
-		return "No proxy running. Start nashkan serve; new window in Safari on enable."
+		return "No proxy running. Run nashkan setup; new window in Safari on enable."
 	}
 	if st.LastError != "" {
 		return "Proxy kept previous rules: " + st.LastError
@@ -202,6 +202,14 @@ func syncProxyTUIMessage(rulesPath string, operation domainrules.Operation, dige
 	}
 	if operation == domainrules.Disable || operation == domainrules.Remove {
 		return "Proxy loaded rules. New tab if cached."
+	}
+	switch st.State {
+	case proxy.StateApplied:
+		return "Applied to macOS. Safari: open a new window."
+	case proxy.StateSetup:
+		return "Setup needed. Run nashkan setup."
+	case proxy.StateSaved:
+		return "Saved, not applied: " + st.StateReason
 	}
 	return "Loaded. cmux: new tab; Safari: new window; PAC: new URL."
 }
