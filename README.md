@@ -1,92 +1,79 @@
 # nashkan
 Domain-based split tunneling for macOS
 
-## Test physical-interface egress
+Nashkan keeps a list of domains and routes their HTTPS traffic through your
+physical network while a VPN stays connected. Other traffic keeps its normal
+route.
 
-Build on macOS with the Xcode command line tools and the SDK's libcurl.
+## Install and add a domain
+
+You need macOS and Go 1.24 or later.
 
 ```sh
-xcrun clang -std=c17 -Wall -Wextra -Werror egress-probe.c -lcurl -o /tmp/nashkan-egress-probe
-/tmp/nashkan-egress-probe --help
+go install github.com/curedbylethe/nashkan/cmd/nashkan@latest
+nashkan
 ```
 
-1. Connect the VPN in its normal system-tunnel mode. Record the macOS and VPN
-   client versions, routing profile, and physical interface (for example
-   Wi-Fi on `en0`). Check that the VPN reports connected before and after the
-   probes.
-2. Choose a controlled HTTPS endpoint that returns HTTP 200 with a single
-   plain-text source IP. Look up one destination address per family and use
-   `-` for any family you cannot test. Run the following with your values.
+`go install` puts the program in `$(go env GOPATH)/bin` unless you set
+`GOBIN`. Add that directory to your `PATH`. `nashkan` opens the list of saved
+domains. Press `a`, type a domain, and press Enter.
 
-   ```sh
-   /tmp/nashkan-egress-probe "$interface" "$echo_url" "$echo_ipv4" "$echo_ipv6"
-   ```
-
-3. Save the outcome of each ordinary and interface-bound request. The two
-   requests in each family use the same destination address and HTTPS URL.
-   The family label describes the destination. A tunnel can present a
-   different address family to the endpoint.
-   The probe verifies TLS and establishes fresh TCP connections. It uses no
-   application proxy or redirect. The VPN policy stays in force.
-4. Compare the endpoint-observed source and local socket address against
-   known ISP and VPN egress and interface addresses. A different source shows
-   different egress addresses. Matching sources establish only that the
-   endpoint observed the same address. Use routing or client policy evidence
-   to attribute the path. Record why a family was unavailable when the
-   evidence establishes the cause.
-
-Exit status 0 means both requests succeeded in each tested family. Status 1
-means a request failed, and status 2 indicates invalid arguments. The
-comparison output carries the egress observations. An unsuccessful request
-or a successful interface bind alone cannot establish the egress path.
+Saving a domain does not change any browser or macOS setting. To route the
+saved domains, [run the proxy and set up a browser](#split-browser-https-by-hostname).
 
 ## Manage saved domains
 
-Build the rules manager with Go 1.24 or later. Give it the same file you
-pass to the browser proxy. Both commands below and the browser setup use
-`rules.json`.
+Rules are saved in `~/Library/Application Support/Nashkan/rules.json`, whatever
+the current folder is. The first saved domain creates this file, and only your
+user can read it. Scripts can use these commands.
 
 ```sh
-go build -o /tmp/nashkan ./cmd/nashkan
-/tmp/nashkan -rules rules.json add example.com
-/tmp/nashkan -rules rules.json list
-/tmp/nashkan -rules rules.json disable example.com
-/tmp/nashkan -rules rules.json enable example.com
-/tmp/nashkan -rules rules.json remove example.com
+nashkan add example.com
+nashkan list
+nashkan disable example.com
+nashkan enable example.com
+nashkan remove example.com
+nashkan --version
 ```
 
-The manager defaults to `rules.json` in the current directory. Put `-rules`
-before the command to select another file. Adding a domain creates an enabled
-rule. Enable and disable can be repeated, and disabled rules stay saved until
-removed. `list` prints one tab-separated hostname and state per line in
-hostname order. Feedback goes to standard error. Invalid commands and failed
-edits return a nonzero exit status.
+Adding a domain creates an enabled rule. Enable and disable can be repeated,
+and disabled rules stay saved until removed. `list` prints one tab-separated
+hostname and state per line in hostname order. Feedback goes to standard
+error. Invalid commands and failed edits return a nonzero exit status.
+Without a command, `nashkan` opens the interactive list in a terminal. In a
+script it prints the usage and exits with status 2.
 
-Open the interactive list in a terminal to manage the same file.
-
-```sh
-/tmp/nashkan -rules rules.json tui
-```
-
-Use ↑ and ↓ to select a domain and ← and → to scroll long hostnames. Press
-`a` to add a domain, `e` to enable it, or `d` to disable it. Press Enter to
-save a new domain or Esc to cancel. To remove the selected domain, press
-`r` and confirm with `y`. Press `f` to read changes saved by another process
-and `q` to quit.
+In the list, use ↑ and ↓ to select a domain and ← and → to scroll long
+hostnames. Press `a` to add a domain, `e` to enable it, or `d` to disable it.
+Press Enter to save a new domain or Esc to cancel. To remove the selected
+domain, press `r` and confirm with `y`. Press `f` to read changes saved by
+another process and `q` to quit.
 
 After saving changes, restart the proxy. For [cmux](#use-a-dedicated-cmux-browser-profile),
 update the profile URL and open a fresh tab. For [PAC browsers](#use-a-browser-that-accepts-a-pac-url),
 relaunch with the new PAC URL.
 
-## Split browser HTTPS by hostname
+### Use another rules file
 
-Build the macOS proxy with Go 1.24 or later. It uses the Go standard library.
+Put `-rules` before the command to use a different file. Its folder must exist.
 
 ```sh
-go build -o /tmp/nashkan-browser-proxy ./cmd/browser-proxy
+nashkan -rules rules.json list
 ```
 
-Save an object in `rules.json` with hostnames as keys and booleans as values.
+Earlier versions read `rules.json` in the current directory by default.
+Nashkan does not move that file. Keep using it with `-rules`, or copy it once.
+These commands do not replace rules you have already saved.
+
+```sh
+mkdir -p -m 700 "$HOME/Library/Application Support/Nashkan"
+cp -n rules.json "$HOME/Library/Application Support/Nashkan/rules.json"
+```
+
+## Split browser HTTPS by hostname
+
+`nashkan serve` runs a local proxy for the saved domains. The rules file is a
+JSON object with hostnames as keys and booleans as values.
 
 ```json
 {
@@ -107,8 +94,12 @@ advertised for `en0`. Use a reachable resolver from that network. Add the
 interface zone to a link-local IPv6 resolver address.
 
 ```sh
-/tmp/nashkan-browser-proxy -rules rules.json -interface en0 -resolver "$physical_dns"
+nashkan serve -interface en0 -resolver "$physical_dns"
 ```
+
+If selected domains fail with a DNS error, start the proxy from Terminal.app.
+In one tested setup, the proxy could not reach the Wi-Fi resolver when another
+terminal app started it.
 
 Keep the process running. It prints a loopback `proxy=` URL and an inline
 `pac=` URL from the same rule snapshot. Selected DNS and HTTPS sockets use
@@ -135,8 +126,8 @@ An unavailable selected path causes a tunnel error with the reason in the
 proxy log. If the proxy stops, new tunnels in this profile fail until you
 point it at a running proxy or clear the profile's proxy.
 
-To add, enable, disable, or remove a rule, edit `rules.json`, stop the proxy,
-and start it again. Set the profile proxy to the newly printed URL. Close the
+After you add, enable, disable, or remove a domain, stop the proxy and start it
+again. Set the profile proxy to the newly printed URL. Close the
 test tabs and open fresh tabs in the same profile to exercise new connections.
 A tab reload can reuse a connection or a cached response. Clear the dedicated
 profile setting with `cmux browser profile proxy clear --profile 'Nashkan'` when
@@ -176,3 +167,46 @@ log. Keep VPN policy in force and keep raw addresses and profile details in
 local logs.
 
 See [the cmux verification results](browser-results.md) for the tested setup.
+
+## Test physical-interface egress
+
+Build on macOS with the Xcode command line tools and the SDK's libcurl.
+
+```sh
+xcrun clang -std=c17 -Wall -Wextra -Werror egress-probe.c -lcurl -o /tmp/nashkan-egress-probe
+/tmp/nashkan-egress-probe --help
+```
+
+1. Connect the VPN in its normal system-tunnel mode. Record the macOS and VPN
+   client versions, routing profile, and physical interface (for example
+   Wi-Fi on `en0`). Check that the VPN reports connected before and after the
+   probes.
+2. Choose a controlled HTTPS endpoint that returns HTTP 200 with a single
+   plain-text source IP. Look up one destination address per family and use
+   `-` for any family you cannot test. Run the following with your values.
+
+   ```sh
+   /tmp/nashkan-egress-probe "$interface" "$echo_url" "$echo_ipv4" "$echo_ipv6"
+   ```
+
+3. Save the outcome of each ordinary and interface-bound request. The two
+   requests in each family use the same destination address and HTTPS URL.
+   The family label describes the destination. A tunnel can present a
+   different address family to the endpoint.
+   The probe verifies TLS and establishes fresh TCP connections. It uses no
+   application proxy or redirect. The VPN policy stays in force.
+4. Compare the endpoint-observed source and local socket address against
+   known ISP and VPN egress and interface addresses. A different source shows
+   different egress addresses. Matching sources establish only that the
+   endpoint observed the same address. Use routing or client policy evidence
+   to attribute the path. Record why a family was unavailable when the
+   evidence establishes the cause.
+
+Exit status 0 means both requests succeeded in each tested family. Status 1
+means a request failed, and status 2 indicates invalid arguments. The
+comparison output carries the egress observations. An unsuccessful request
+or a successful interface bind alone cannot establish the egress path.
+
+## License
+
+Nashkan is available under the [MIT license](LICENSE).
