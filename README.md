@@ -18,8 +18,8 @@ nashkan
 `GOBIN`. Add that directory to your `PATH`. `nashkan` opens the list of saved
 domains. Press `a`, type a domain, and press Enter.
 
-Saving a domain does not change any browser or macOS setting. To route the
-saved domains, [run the proxy and set up a browser](#split-browser-https-by-hostname).
+To route saved domains in Safari, Chrome, and Firefox, [start system browser
+routing](#route-sites-in-everyday-browsers).
 
 ## Manage saved domains
 
@@ -62,11 +62,10 @@ its open ordinary tunnels. In-setup tunnels whose route changes are canceled.
 If the rules file is missing, unreadable, or invalid, the proxy keeps the last
 good snapshot and reports the error.
 
-Nashkan reports only what the proxy has loaded, not what a browser has
-adopted. For [cmux](#use-a-dedicated-cmux-browser-profile), open a fresh tab.
-Safari users need to open a new window after enabling a site because an open
-page connected directly keeps its direct connection. For
-[PAC browsers](#use-a-browser-that-accepts-a-pac-url), restart the proxy and
+Nashkan reports what the proxy has loaded. Browser adoption can take longer.
+With system browser routing, open a new Safari window after enabling a site.
+For [cmux](#use-a-dedicated-cmux-browser-profile), open a fresh tab.
+For [browsers using the inline PAC](#use-a-browser-that-accepts-a-pac-url), restart the proxy and
 relaunch with the new PAC URL after enabling a site.
 
 ### Use another rules file
@@ -87,6 +86,33 @@ old domains with `nashkan add`. Delete the old file to stop the reminder.
 mkdir -p -m 700 "$HOME/Library/Application Support/Nashkan"
 cp -n rules.json "$HOME/Library/Application Support/Nashkan/rules.json"
 ```
+
+## Route sites in everyday browsers
+
+With the VPN connected, choose the [physical interface and its DNS resolver](#split-browser-https-by-hostname).
+Run the foreground command from your account with `sudo` and give the binary's
+full path if it is outside sudo's search path.
+
+```sh
+sudo "$(command -v nashkan)" system -interface en0 -resolver "$physical_dns"
+```
+
+This command uses your rules and publishes a temporary, device-wide proxy
+setting. Leave it running as you use Safari, Chrome or Firefox. Change rules
+from a second terminal as your regular user. Press Ctrl-C to stop and withdraw
+the setting. macOS also withdraws the setting when its owner process exits.
+Nashkan needs a CGO-enabled macOS build for this command. The temporary
+SystemConfiguration mechanism was tested on macOS 27.0.1.
+
+Turn off any active system proxy, PAC or proxy auto-discovery before you start.
+If another setting becomes active, Nashkan withdraws its setting and stops.
+Use [the isolated-profile setup](#split-browser-https-by-hostname) if you need
+to leave the other system proxy active.
+
+A site can see the VPN address while Nashkan is stopped, during a PAC failure,
+on Firefox's first request after enabling the site, or in a page that was
+already open. Open a new Safari window after enabling a site. HTTP pages use
+the ordinary route.
 
 ## Split browser HTTPS by hostname
 
@@ -125,8 +151,8 @@ the configured interface. The browser verifies the origin's TLS certificate
 through the CONNECT tunnel. The proxy supports DNS hostnames with public addresses and HTTPS on port 443.
 For private HTTPS services in a fixed-proxy profile, add those hostnames to
 the profile's bypass list so the browser uses the normal system route.
-Plain HTTP sent to the proxy returns an error. This applies to the fixed
-profile and to enabled hostnames in the PAC.
+Plain HTTP sent to the fixed proxy returns an error. PAC clients send HTTP
+over the ordinary route.
 
 ### Use a dedicated cmux browser profile
 

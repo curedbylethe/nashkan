@@ -729,3 +729,87 @@ func TestControlSocketPathRelativeAndDifferentDirectories(t *testing.T) {
 		t.Fatalf("dirB QueryStatus hit dirA proxy: err=%v", err)
 	}
 }
+
+func TestLivePACReloadAndSelfCheckFailure(t *testing.T) {
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rulesPath, []byte(`{"site.test":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ls := startTestLiveServer(t, rulesPath, upstream{}, upstream{})
+	tunnel, _, _, ok := ls.proxy.beginTunnel(context.Background(), "site.test")
+	if !ok {
+		t.Fatal("proxy did not start a tunnel")
+	}
+	defer ls.proxy.removeTunnel(tunnel)
+
+	pac, err := startPAC()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pac.close()
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	type publication struct {
+		url    string
+		closed bool
+	}
+	published := make(chan publication, 8)
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- ls.servePAC(ctx, pac, func(url string) error {
+			select {
+			case published <- publication{url, tunnel.isClosed()}:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	next := func() publication {
+		t.Helper()
+		select {
+		case p := <-published:
+			return p
+		case <-ctx.Done():
+			t.Fatal("missing PAC publication")
+			return publication{}
+		}
+	}
+	first := next()
+	if first.closed {
+		t.Fatal("tunnel closed before the first publication")
+	}
+	store := domainrules.Store{Path: rulesPath}
+	if _, err := store.Update(domainrules.Disable, "site.test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RequestReload(ctx, rulesPath); err != nil {
+		t.Fatal(err)
+	}
+	for update := next(); ; update = next() {
+		if update.url != first.url {
+			if !update.closed || strings.Contains(pac.current.Load().body, "site.test") {
+				t.Fatal("new PAC was published before the route and tunnel changed")
+			}
+			break
+		}
+	}
+
+	// A served listener with an invalid PAC response must also be retired.
+	ls.proxy.reloadMu.Lock()
+	doc := pac.current.Load()
+	pac.current.Store(&pacDocument{url: "http://" + pac.listener.Addr().String() + "/invalid", body: doc.body})
+	ls.proxy.reloadMu.Unlock()
+	select {
+	case err := <-stopped:
+		if err == nil || !strings.Contains(err.Error(), "PAC self-check") {
+			t.Fatalf("unexpected stop reason: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("proxy did not stop after failed PAC self-check")
+	}
+	if conn, err := net.DialTimeout("tcp4", pac.listener.Addr().String(), 200*time.Millisecond); err == nil {
+		_ = conn.Close()
+		t.Fatal("PAC listener survived failed self-check")
+	}
+}

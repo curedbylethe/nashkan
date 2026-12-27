@@ -19,7 +19,16 @@ import (
 	"github.com/curedbylethe/nashkan/internal/proxy"
 )
 
+const systemWorkerCommand = "_system-worker"
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == systemWorkerCommand {
+		if err := systemWorker(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "nashkan: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -33,6 +42,7 @@ func run(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui|status]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] serve -interface NAME -resolver IP [-port N]")
+		fmt.Fprintln(errOut, "       sudo nashkan [-rules path] system -interface NAME -resolver IP [-port N]")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -50,22 +60,22 @@ func run(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "nashkan: this build has no version information")
 		return 1
 	}
-	if *path == "" && pathErr != nil {
+	command := flags.Arg(0)
+	if command != "system" && *path == "" && pathErr != nil {
 		fmt.Fprintf(errOut, "nashkan: find the default rules file: %v (use -rules to select one)\n", pathErr)
 		return 1
 	}
-	command := flags.Arg(0)
 	if command == "" && flags.NArg() == 0 && interactive(out) {
 		command = "tui"
 	}
-	if command == "" || *path == "" {
+	if command == "" || (command != "system" && *path == "") {
 		flags.Usage()
 		return 2
 	}
 
 	store := domainrules.Store{Path: *path, CreateDir: *path == defaultPath}
 	notice := ""
-	if store.CreateDir {
+	if store.CreateDir && command != "system" {
 		notice = unusedRulesNotice(defaultPath)
 	}
 	if notice != "" {
@@ -91,8 +101,8 @@ func run(args []string, out, errOut io.Writer) int {
 			return 2
 		}
 		err = runTUI(store, notice)
-	case "serve":
-		serve := flag.NewFlagSet("nashkan [-rules path] serve", flag.ContinueOnError)
+	case "serve", "system":
+		serve := flag.NewFlagSet("nashkan [-rules path] "+command, flag.ContinueOnError)
 		serve.SetOutput(errOut)
 		interfaceName := serve.String("interface", "", "Physical interface for enabled domains, for example en0")
 		resolver := serve.String("resolver", "", "IP address of the physical network's DNS resolver")
@@ -109,7 +119,22 @@ func run(args []string, out, errOut io.Writer) int {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		err = proxy.ServeContext(ctx, out, *path, *interfaceName, *resolver, uint16(*port))
+		if command == "serve" {
+			err = proxy.ServeContext(ctx, out, *path, *interfaceName, *resolver, uint16(*port))
+		} else {
+			var explicitPath string
+			explicit := false
+			flags.Visit(func(f *flag.Flag) {
+				if f.Name == "rules" {
+					explicit, explicitPath = true, *path
+				}
+			})
+			if explicit && explicitPath == "" {
+				fmt.Fprintln(errOut, "nashkan: -rules requires a nonempty path")
+				return 2
+			}
+			err = runSystem(ctx, out, errOut, explicitPath, *interfaceName, *resolver, uint16(*port))
+		}
 	case domainrules.Add, domainrules.Remove, domainrules.Enable, domainrules.Disable:
 		if flags.NArg() != 2 {
 			flags.Usage()
