@@ -1,12 +1,12 @@
 # Repository instructions
 
 Nashkan is a macOS project for domain-based split tunneling. It provides a
-physical-interface egress probe (`egress-probe.c`) and a loopback HTTPS
-browser proxy (`cmd/browser-proxy`).
+physical-interface egress probe (`egress-probe.c`), a loopback HTTPS browser
+proxy (`cmd/browser-proxy`), and a CLI and TUI rules manager (`cmd/nashkan`).
 
 - Read [the workflow](.agents/workflow.md) for verification and documentation
   requirements. Use the commands in [README.md](README.md) to build and run
-  the probe and browser proxy.
+  the probe, browser proxy, and rules manager.
 - Keep the VPN policy and system routing in effect during measurements. Use
   the same HTTPS URL and destination address for both requests in each pair.
 - Use endpoint-observed source IPs and local route or interface evidence
