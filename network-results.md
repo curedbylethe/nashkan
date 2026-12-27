@@ -79,7 +79,8 @@ log stream --info --predicate 'process == "mDNSResponder" AND eventMessage CONTA
 - Exact recovery times after any network change.
 - Two connected physical networks, IPv6 on the physical network, and an Intel
   Mac. The Intel build compiles.
-- Any launchd job. An approved test must confirm the lookup from an agent.
+- Any launchd job. An approved test must confirm the lookup from an agent. See
+  [the live checks for the background service](service-results.md#live-checks).
 - Whether macOS shows a permission prompt for an agent, and whether an ad hoc
   signed program keeps the permission after an update. The parts of TN3179
   that were read do not answer the second question. The recommended lookup
