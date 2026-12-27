@@ -141,7 +141,6 @@ func (t *trackedTunnel) attachClient(conn net.Conn) bool {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
-		_ = conn.Close()
 		return false
 	}
 	t.client = conn
@@ -355,11 +354,12 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.removeTunnel(tunnel)
 	}()
 
+	const routeChanged = "route changed while connecting"
 	target, err := up.connect(dialCtx, host)
 	if err != nil {
 		if tunnel.isClosed() {
 			log.Printf("%s host=%s canceled: route changed during setup", up.label, host)
-			http.Error(w, "route changed while connecting", http.StatusServiceUnavailable)
+			http.Error(w, routeChanged, http.StatusServiceUnavailable)
 			return
 		}
 		log.Printf("%s host=%s failed: %v", up.label, host, err)
@@ -368,7 +368,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !tunnel.attachTarget(target) || tunnel.isClosed() {
 		log.Printf("%s host=%s canceled: route changed during setup", up.label, host)
-		http.Error(w, "route changed while connecting", http.StatusServiceUnavailable)
+		http.Error(w, routeChanged, http.StatusServiceUnavailable)
 		return
 	}
 
@@ -378,6 +378,12 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !tunnel.attachClient(client) {
+		defer client.Close()
+		if err := client.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+			return
+		}
+		fmt.Fprintf(buffer, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\n\r\n%s\n", len(routeChanged)+1, routeChanged)
+		_ = buffer.Flush()
 		return
 	}
 	if _, err := buffer.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
