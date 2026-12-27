@@ -317,7 +317,7 @@ func syncProxyMessage(rulesPath string, operation domainrules.Operation, digest 
 	if st.RulesDigest != digest {
 		return "Saved, and the running proxy loaded a newer rules snapshot from another change."
 	}
-	if operation == domainrules.Disable || operation == domainrules.Remove {
+	if operation == domainrules.Disable {
 		return "Loaded by the running proxy and closed open selected tunnels. Open a fresh tab if a page shows cached content."
 	}
 	switch st.State {
@@ -356,7 +356,7 @@ func updateMessage(operation domainrules.Operation, host string) string {
 	case domainrules.Add:
 		return fmt.Sprintf("Added and enabled %s and its subdomains.", host)
 	case domainrules.Remove:
-		return fmt.Sprintf("Removed %s.", host)
+		return fmt.Sprintf("Removed %s.\nParent rules can still apply.", host)
 	default:
 		return fmt.Sprintf("%s is %s.", host, stateLabel(operation == domainrules.Enable))
 	}
