@@ -84,7 +84,7 @@ func run(args []string, out, errOut io.Writer) int {
 		}
 		err = runTUI(store, notice)
 	case "serve":
-		serve := flag.NewFlagSet("nashkan serve", flag.ContinueOnError)
+		serve := flag.NewFlagSet("nashkan [-rules path] serve", flag.ContinueOnError)
 		serve.SetOutput(errOut)
 		interfaceName := serve.String("interface", "", "Physical interface for enabled domains, for example en0")
 		resolver := serve.String("resolver", "", "IP address of the physical network's DNS resolver")
@@ -143,12 +143,13 @@ func defaultRulesPath() (string, error) {
 }
 
 // unusedRulesNotice points out a rules.json in the current directory, which was
-// the default before rules moved to one file per user. It stops once that file exists.
+// the default before rules moved to one file per user.
 func unusedRulesNotice(defaultPath string) string {
-	if _, err := os.Lstat(defaultPath); err == nil {
+	old, err := os.Stat("rules.json")
+	if err != nil {
 		return ""
 	}
-	if _, err := os.Lstat("rules.json"); err != nil {
+	if current, err := os.Stat(defaultPath); err == nil && os.SameFile(old, current) {
 		return ""
 	}
 	return "rules.json in this folder is not used. To use it, run: nashkan -rules rules.json"

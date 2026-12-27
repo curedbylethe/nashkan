@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -53,7 +52,10 @@ func configureRulesUI(app *tview.Application, store domainrules.Store, notice st
 	if err := ui.refresh(""); err != nil {
 		ui.status.SetText(err.Error())
 	} else if len(ui.entries) == 0 {
-		ui.status.SetText(strings.TrimSpace("No domains saved. Press a to add one.\n" + notice))
+		ui.status.SetText("No domains saved. Press a to add one.")
+	}
+	if notice != "" {
+		fmt.Fprint(ui.status, "\n"+notice)
 	}
 	app.SetRoot(ui.layout, true).SetFocus(ui.list)
 }
