@@ -1,10 +1,13 @@
 package domainrules
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/netip"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -54,4 +57,18 @@ func NormalizeHost(value string) (string, error) {
 		}
 	}
 	return host, nil
+}
+
+// Digest returns a canonical SHA-256 hex digest for a normalized rule map.
+func Digest(rules map[string]bool) string {
+	keys := make([]string, 0, len(rules))
+	for host := range rules {
+		keys = append(keys, host)
+	}
+	sort.Strings(keys)
+	hash := sha256.New()
+	for _, host := range keys {
+		fmt.Fprintf(hash, "%s=%t\n", host, rules[host])
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }

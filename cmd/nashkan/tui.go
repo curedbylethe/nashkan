@@ -162,18 +162,18 @@ func (ui *rulesUI) handleRemovalKey(event *tcell.EventKey) *tcell.EventKey {
 // update reports whether the operation succeeded, so the add prompt can stay
 // open for correction after an error.
 func (ui *rulesUI) update(operation domainrules.Operation, input string) bool {
-	host, changed, err := ui.store.Update(operation, input)
+	res, err := ui.store.Update(operation, input)
 	if err != nil {
 		ui.status.SetText(err.Error())
 		return false
 	}
-	message := fmt.Sprintf("%s is already %s.", host, stateLabel(operation == domainrules.Enable))
-	if changed {
-		message = updateMessage(operation, host)
+	message := fmt.Sprintf("%s is already %s.", res.Host, stateLabel(operation == domainrules.Enable))
+	if res.Changed {
+		message = updateMessage(operation, res.Host)
 		ui.reload.SetText("Browser reload required. Restart the proxy and refresh the browser setup.")
 		ui.layout.ResizeItem(ui.reload, 2, 0)
 	}
-	if err := ui.refresh(host); err != nil {
+	if err := ui.refresh(res.Host); err != nil {
 		message += " Refresh failed. Press f to retry. " + err.Error()
 	}
 	ui.status.SetText(message)

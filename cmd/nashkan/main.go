@@ -105,15 +105,14 @@ func run(args []string, out, errOut io.Writer) int {
 			flags.Usage()
 			return 2
 		}
-		var host string
-		var changed bool
-		host, changed, err = store.Update(domainrules.Operation(command), flags.Arg(1))
+		var res domainrules.UpdateResult
+		res, err = store.Update(domainrules.Operation(command), flags.Arg(1))
 		if err == nil {
-			if changed {
-				fmt.Fprintln(errOut, updateMessage(domainrules.Operation(command), host))
+			if res.Changed {
+				fmt.Fprintln(errOut, updateMessage(domainrules.Operation(command), res.Host))
 				fmt.Fprintln(errOut, browserApply)
 			} else {
-				fmt.Fprintf(errOut, "%s is already %s.\n", host, stateLabel(command == string(domainrules.Enable)))
+				fmt.Fprintf(errOut, "%s is already %s.\n", res.Host, stateLabel(command == string(domainrules.Enable)))
 			}
 		}
 	default:

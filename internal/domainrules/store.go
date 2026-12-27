@@ -24,6 +24,12 @@ type Entry struct {
 
 type Operation string
 
+type UpdateResult struct {
+	Host    string
+	Changed bool
+	Digest  string
+}
+
 const (
 	Add     Operation = "add"
 	Remove  Operation = "remove"
@@ -32,7 +38,7 @@ const (
 )
 
 func (s Store) List() ([]Entry, error) {
-	path, err := resolvePath(s.Path)
+	path, err := ResolvePath(s.Path)
 	if s.CreateDir && errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -52,7 +58,7 @@ func (s Store) List() ([]Entry, error) {
 	return entries, nil
 }
 
-func resolvePath(path string) (string, error) {
+func ResolvePath(path string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err == nil || !errors.Is(err, os.ErrNotExist) {
 		return resolved, err
@@ -87,31 +93,32 @@ func (s Store) read() (map[string]bool, error) {
 
 // Update holds a separate lock across the read and atomic replacement. Keeping
 // the lock file in place lets concurrent processes lock the same inode.
-func (s Store) Update(operation Operation, input string) (host string, changed bool, err error) {
-	host, err = NormalizeHost(input)
+func (s Store) Update(operation Operation, input string) (UpdateResult, error) {
+	host, err := NormalizeHost(input)
 	if err != nil {
-		return "", false, fmt.Errorf("invalid hostname %q: %w (enter a name such as example.com without a scheme, port, or path)", input, err)
+		return UpdateResult{}, fmt.Errorf("invalid hostname %q: %w (enter a name such as example.com without a scheme, port, or path)", input, err)
 	}
+	result := UpdateResult{Host: host}
 
 	if s.CreateDir {
 		if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
-			return host, false, fmt.Errorf("create rules directory: %w", err)
+			return result, fmt.Errorf("create rules directory: %w", err)
 		}
 	}
-	path, err := resolvePath(s.Path)
+	path, err := ResolvePath(s.Path)
 	if err != nil {
-		return host, false, fmt.Errorf("resolve rules path %q: %w", s.Path, err)
+		return result, fmt.Errorf("resolve rules path %q: %w", s.Path, err)
 	}
 	s.Path = path
 
 	if _, err := regularFileMode(s.Path); err != nil {
-		return host, false, err
+		return result, err
 	}
 
 	lockPath := filepath.Join(filepath.Dir(s.Path), "."+filepath.Base(s.Path)+".lock")
 	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return host, false, fmt.Errorf("open rules lock: %w", err)
+		return result, fmt.Errorf("open rules lock: %w", err)
 	}
 	defer lock.Close()
 	for {
@@ -121,45 +128,48 @@ func (s Store) Update(operation Operation, input string) (host string, changed b
 		}
 	}
 	if err != nil {
-		return host, false, fmt.Errorf("lock rules: %w", err)
+		return result, fmt.Errorf("lock rules: %w", err)
 	}
 
 	mode, err := regularFileMode(s.Path)
 	if err != nil {
-		return host, false, err
+		return result, err
 	}
 
 	rules, err := s.read()
 	if err != nil {
-		return host, false, err
+		return result, err
 	}
 	enabled, exists := rules[host]
 	switch operation {
 	case Add:
 		if exists {
-			return host, false, fmt.Errorf("%q is already saved; use enable or disable to change its state", host)
+			return result, fmt.Errorf("%q is already saved; use enable or disable to change its state", host)
 		}
 		rules[host] = true
 	case Enable, Disable, Remove:
 		if !exists {
-			return host, false, fmt.Errorf("%q is not saved; add it first or list saved domains", host)
+			return result, fmt.Errorf("%q is not saved; add it first or list saved domains", host)
 		}
 		if operation == Remove {
 			delete(rules, host)
 		} else {
 			wantEnabled := operation == Enable
 			if enabled == wantEnabled {
-				return host, false, nil
+				result.Digest = Digest(rules)
+				return result, nil
 			}
 			rules[host] = wantEnabled
 		}
 	default:
-		return host, false, fmt.Errorf("unknown rules operation %q", operation)
+		return result, fmt.Errorf("unknown rules operation %q", operation)
 	}
 	if err := s.save(rules, mode); err != nil {
-		return host, false, fmt.Errorf("save %q: %w", s.Path, err)
+		return result, fmt.Errorf("save %q: %w", s.Path, err)
 	}
-	return host, true, nil
+	result.Changed = true
+	result.Digest = Digest(rules)
+	return result, nil
 }
 
 func regularFileMode(path string) (os.FileMode, error) {
