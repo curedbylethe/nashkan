@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/curedbylethe/nashkan/internal/domainrules"
 	"github.com/curedbylethe/nashkan/internal/proxy"
 )
 
@@ -177,7 +178,11 @@ func (s service) installHelper(program string) error {
 		}
 	}
 	if err := replaceFile(s.helperPath(), source, 0755, func(staged string) error {
-		return s.run(staged, helperVersionCommand, strconv.Itoa(proxy.HelperVersion))
+		if err := s.run(staged, helperVersionCommand, strconv.Itoa(proxy.HelperVersion)); err != nil {
+			return err
+		}
+		// If this step ends early from here on, setup sees that no helper is loaded.
+		return s.unload("system/" + helperLabel)
 	}); err != nil {
 		return err
 	}
@@ -278,7 +283,8 @@ func removeFiles(paths ...string) error {
 	return nil
 }
 
-func runCommand(name string, args ...string) error {
+// runCommand is a variable so that tests cannot reach the real sudo and launchctl.
+var runCommand = func(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	if name == sudoPath {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
@@ -327,9 +333,13 @@ func serviceInstalled() bool {
 	return err == nil
 }
 
-func runSetup(rulesPath string, info io.Writer) error {
+func runSetup(store domainrules.Store, info io.Writer) error {
 	if !hasHelper {
 		return errors.New("setup requires a macOS build with CGO enabled")
+	}
+	// The agent cannot start with a rules file that it cannot read.
+	if _, err := store.List(); err != nil {
+		return err
 	}
 	s, program, err := userService()
 	if err != nil {
@@ -338,7 +348,7 @@ func runSetup(rulesPath string, info io.Writer) error {
 	if err := s.setup(program, info); err != nil {
 		return err
 	}
-	st := waitForService(rulesPath, 15*time.Second)
+	st := waitForService(store.Path, 15*time.Second)
 	switch {
 	case st.State == "":
 		return errors.New("the background service does not answer. Stop nashkan serve or nashkan system if one is running, allow Nashkan in System Settings > General > Login Items & Extensions, and run nashkan setup again")
@@ -391,10 +401,18 @@ func runUninstall(rulesPath string, deleteRules bool, info io.Writer) error {
 }
 
 func deleteRulesFile(path string) error {
-	dir, name := filepath.Split(path)
-	if err := removeFiles(path, filepath.Join(dir, "."+name+".lock")); err != nil {
+	// The saved path can be a link to the rules.
+	target, err := domainrules.ResolvePath(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	_ = os.Remove(dir) // keeps a folder that holds anything else
+	dir, name := filepath.Split(target)
+	if err := removeFiles(target, filepath.Join(dir, "."+name+".lock"), path); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Dir(path)) // keeps a folder that holds anything else
 	return nil
 }

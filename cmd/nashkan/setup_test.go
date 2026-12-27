@@ -150,6 +150,28 @@ func TestSetupInstallsUpgradesAndRepairs(t *testing.T) {
 	}
 }
 
+func TestSetupNoticesAnInterruptedReplacement(t *testing.T) {
+	mac := newFakeMac(t)
+	mac.mustSetup(1)
+	mac.uid++ // another account sets up the same Mac
+	mac.run = func(name string, args ...string) error {
+		if name == launchctlPath && args[0] == "bootstrap" {
+			return errors.New("interrupted")
+		}
+		return mac.command(name, args...)
+	}
+	if err := mac.setup(mac.program, io.Discard); err == nil {
+		t.Fatal("interrupted setup reported success")
+	}
+	mac.run = mac.command
+	if mac.checkHelper() == nil {
+		t.Fatal("setup accepts a helper that never replaced the old one")
+	}
+	if err := mac.setup(mac.program, io.Discard); err != nil || mac.passwords != 3 || mac.loaded["system/"+helperLabel] != 1 {
+		t.Fatalf("repair: err = %v, passwords = %d, jobs = %v", err, mac.passwords, mac.loaded)
+	}
+}
+
 func TestInstallHelperKeepsTheOldOneOnFailure(t *testing.T) {
 	mac := newFakeMac(t)
 	mac.mustSetup(1)
@@ -249,6 +271,26 @@ func TestDeleteRulesKeepsOtherFiles(t *testing.T) {
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("empty folder is left: %v", err)
 	}
+	if err := deleteRulesFile(rules); err != nil {
+		t.Fatalf("nothing to delete: %v", err)
+	}
+
+	write()
+	linked := filepath.Join(t.TempDir(), "linked.json")
+	if err := os.WriteFile(linked, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linked, rules); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteRulesFile(rules); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{linked, rules} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s is left: %v", path, err)
+		}
+	}
 }
 
 func TestServiceCommandsAndStates(t *testing.T) {
@@ -280,6 +322,19 @@ func TestServiceCommandsAndStates(t *testing.T) {
 	cli(0, "", "nashkan setup", "add", "a.example")
 	path, err := defaultRulesPath()
 	if err != nil {
+		t.Fatal(err)
+	}
+	valid, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"a.example":true,}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cli(1, "state=Saved\n", "read rules", "status")
+	// This stops before it installs anything.
+	cli(1, "", "read rules", "setup")
+	if err := os.WriteFile(path, valid, 0600); err != nil {
 		t.Fatal(err)
 	}
 	setState := startMockControl(t, path)

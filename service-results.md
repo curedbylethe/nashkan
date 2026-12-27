@@ -13,12 +13,16 @@ recorded when the helper published or withdrew the proxy setting.
 
 | Event | Withdrawn after | Published again |
 | --- | --- | --- |
-| `SIGKILL` to the agent, 5 times | 2–4 ms | 21–25 ms after a new agent started |
+| `SIGKILL` to the agent, 5 times | 1–3 ms | 13–22 ms after a new agent started |
 | `SIGSTOP` to the agent, 3 times | 3.1–3.7 s | 1.0 s after `SIGCONT` |
 | `SIGKILL` to the helper, 3 times | Not measured, because macOS removes the setting | 1.3–1.7 s after a new helper started |
 
-Each process used about 0.2% of one CPU core and 13 MB of memory with one
-enabled site and no traffic, over 20 seconds.
+While the helper was suspended, the first rule change waited 4.0 s for it and
+the next three waited 1.0–1.5 s. The proxy itself switches routes before it
+asks the helper.
+
+In two runs, each process used at most 0.25% of one CPU core and 13 MB of
+memory with one enabled site and no traffic, over 20 seconds.
 
 These times exclude the wait before launchd starts a part again, which is up
 to 10 seconds by default. An earlier test of the publication mechanism measured

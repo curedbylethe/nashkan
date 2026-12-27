@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -130,9 +131,13 @@ func speak(t *testing.T, path string, version byte, request string, fds ...int) 
 	}
 	// A refusing helper may already have closed the connection.
 	_, _, _ = conn.WriteMsgUnix([]byte{version}, rights, nil)
-	_, _ = io.WriteString(conn, request)
+	input := json.NewDecoder(conn)
 	var reply leaseReply
-	err = json.NewDecoder(conn).Decode(&reply)
+	if err := input.Decode(&reply); err != nil || reply.Reason != "" {
+		return conn, reply, err
+	}
+	_, _ = io.WriteString(conn, request)
+	err = input.Decode(&reply)
 	return conn, reply, err
 }
 
@@ -197,6 +202,86 @@ func TestHelperRefusals(t *testing.T) {
 	}
 	if _, reply, err := speak(t, startHelper(t, uid, &fakePublisher{}), HelperVersion, hosts, fd); err != nil || !reply.Applied {
 		t.Fatalf("valid request: reply %+v, err = %v", reply, err)
+	}
+}
+
+func TestHelperClosesUnwantedDescriptors(t *testing.T) {
+	uid := uint32(os.Getuid())
+	fd := socketFD(t, startAnswering(t, "tcp4", "127.0.0.1:0"))
+	path := startHelper(t, uid, &fakePublisher{})
+	count := func() int {
+		t.Helper()
+		entries, err := os.ReadDir("/dev/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	many := make([]int, 250)
+	for i := range many {
+		many[i] = fd
+	}
+	before := count()
+	for range 5 {
+		for _, fds := range [][]int{many[:2], many} {
+			conn, reply, err := speak(t, path, HelperVersion, "{}", fds...)
+			_ = conn.Close()
+			if err == nil {
+				t.Fatalf("accepted %d sockets: %+v", len(fds), reply)
+			}
+		}
+	}
+	// The one valid lease ends too, and with it descriptors that came late.
+	conn, _, err := speak(t, path, HelperVersion, "{}", fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = conn.(*net.UnixConn).WriteMsgUnix([]byte("{}"), syscall.UnixRights(many...), nil)
+	if err := json.NewDecoder(conn).Decode(&leaseReply{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	waitForCondition(t, time.Second, func() bool { return count() <= before+2 }, "the helper kept descriptors that it refused")
+}
+
+func TestHelperIgnoresAnAgentThatGaveUp(t *testing.T) {
+	ln, path := listenHelper(t)
+	defer ln.Close()
+	proxyLn := startAnswering(t, "tcp4", "127.0.0.1:0")
+	l := &lease{socket: path, listener: proxyLn.(*net.TCPListener)}
+	start := time.Now()
+	if state, reason := l.update(hostRules{"site.test": true}); state != StateSetup || !strings.Contains(reason, "does not answer") {
+		t.Fatalf("state %q, reason %q", state, reason)
+	}
+	if elapsed := time.Since(start); elapsed > 2*greetTimeout {
+		t.Fatalf("a silent helper held the agent for %v", elapsed)
+	}
+	pub := &fakePublisher{}
+	if err := ServeHelper(ln, uint32(os.Getuid()), 50*time.Millisecond, pub); err != nil {
+		t.Fatal(err)
+	}
+	if len(pub.urls) != 0 {
+		t.Fatalf("published %v for a closed connection", pub.urls)
+	}
+}
+
+func TestHelperKeepsLeaseWithTooManyHosts(t *testing.T) {
+	path := startHelper(t, uint32(os.Getuid()), &fakePublisher{})
+	proxyLn := startAnswering(t, "tcp4", "127.0.0.1:0")
+	l := &lease{socket: path, listener: proxyLn.(*net.TCPListener)}
+	defer l.drop()
+	rules := hostRules{}
+	for i := range maxHosts + 1 {
+		rules[fmt.Sprintf("site%d.test", i)] = true
+	}
+	for range 3 {
+		if state, reason := l.update(rules); state != StateSaved || !strings.Contains(reason, "more than 5000") {
+			t.Fatalf("state %q, reason %q", state, reason)
+		}
+	}
+	l.sent = false
+	if state, reason := l.update(hostRules{"site.test": true}); state != StateApplied {
+		t.Fatalf("after fewer hosts: state %q, reason %q", state, reason)
 	}
 }
 
@@ -296,7 +381,7 @@ func TestAgentKeepsLease(t *testing.T) {
 			return st.State == want && strings.Contains(st.StateReason, reason)
 		}, "state "+want+" "+reason)
 	}
-	state(StateSetup, "not available")
+	state(StateSetup, "does not answer")
 	cancel()
 	if err := <-stopped; err != nil {
 		t.Fatal(err)

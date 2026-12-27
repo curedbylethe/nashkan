@@ -165,11 +165,12 @@ install the program again, run `nashkan setup`.
 
 ### Who can request routing
 
-The helper accepts requests from one macOS account, the last one that ran
-setup. **Any program that runs as this user can ask Nashkan to route a site**
+All accounts on the Mac share one helper. It accepts requests from the last
+account that ran setup, and `nashkan uninstall` from any account removes it. **Any program that runs as this user can ask Nashkan to route a site**
 to a proxy on this Mac. The helper accepts only valid hostnames and a proxy on
 `127.0.0.1`, and it writes the PAC script itself. TLS still protects the
-content of the connections.
+content of the connections. The helper routes at most 5000 enabled sites. With
+more, it routes none and `nashkan status` gives the reason.
 
 See [the background service results](service-results.md) for what is tested.
 
