@@ -21,7 +21,7 @@ func run(args []string, out, errOut io.Writer) int {
 	flags.SetOutput(errOut)
 	path := flags.String("rules", "rules.json", "Path to the browser proxy's rule file")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] list")
+		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] {list|tui}")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
 		flags.PrintDefaults()
 	}
@@ -46,6 +46,12 @@ func run(args []string, out, errOut io.Writer) int {
 			return 2
 		}
 		err = list(store, out)
+	case "tui":
+		if flags.NArg() != 1 {
+			flags.Usage()
+			return 2
+		}
+		err = runTUI(store)
 	case domainrules.Add, domainrules.Remove, domainrules.Enable, domainrules.Disable:
 		if flags.NArg() != 2 {
 			flags.Usage()

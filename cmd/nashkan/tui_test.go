@@ -1,0 +1,130 @@
+package main
+
+import (
+	"bytes"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+
+	"github.com/curedbylethe/nashkan/internal/domainrules"
+)
+
+func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json")
+	store := domainrules.Store{Path: path}
+	cli := func(args ...string) string {
+		t.Helper()
+		var out, info bytes.Buffer
+		if code := run(append([]string{"-rules", path}, args...), &out, &info); code != 0 {
+			t.Fatalf("CLI %v exited %d: %s", args, code, &info)
+		}
+		return out.String()
+	}
+
+	start := func() (func(tcell.Key, rune), func(string), func()) {
+		t.Helper()
+		screen := tcell.NewSimulationScreen("")
+		app := tview.NewApplication().SetScreen(screen)
+		configureRulesUI(app, store)
+		drawn := make(chan string, 64)
+		app.SetAfterDrawFunc(func(screen tcell.Screen) {
+			var frame strings.Builder
+			width, height := screen.Size()
+			for y := range height {
+				for x := range width {
+					char, _, _, _ := screen.GetContent(x, y)
+					frame.WriteRune(char)
+				}
+				frame.WriteByte('\n')
+			}
+			select {
+			case drawn <- frame.String():
+			default:
+			}
+		})
+		done := make(chan error, 1)
+		go func() { done <- app.Run() }()
+		t.Cleanup(func() { app.Stop() })
+		send := func(key tcell.Key, character rune) {
+			app.QueueEvent(tcell.NewEventKey(key, character, tcell.ModNone))
+		}
+		expect := func(want string) {
+			t.Helper()
+			timeout := time.NewTimer(5 * time.Second)
+			defer timeout.Stop()
+			var last string
+			for {
+				select {
+				case last = <-drawn:
+					if strings.Contains(last, want) {
+						return
+					}
+				case <-timeout.C:
+					t.Fatalf("TUI never showed %q. Last screen:\n%s", want, last)
+				}
+			}
+		}
+		quit := func() {
+			t.Helper()
+			send(tcell.KeyRune, 'q')
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("TUI did not quit")
+			}
+		}
+		return send, expect, quit
+	}
+
+	cli("add", "start.example")
+	send, expect, quit := start()
+	expect("enabled   start.example")
+
+	send(tcell.KeyRune, 'a')
+	send(tcell.KeyEnter, 0)
+	expect("invalid hostname")
+	for _, character := range "added.example" {
+		send(tcell.KeyRune, character)
+	}
+	send(tcell.KeyEnter, 0)
+	expect("Browser reload required")
+
+	send(tcell.KeyRune, 'd')
+	expect("added.example is disabled.")
+	send(tcell.KeyRune, 'e')
+	expect("added.example is enabled.")
+	send(tcell.KeyRune, 'd')
+	expect("added.example is disabled.")
+	if got := cli("list"); got != "added.example\tdisabled\nstart.example\tenabled\n" {
+		t.Fatalf("CLI saw %q after TUI edits", got)
+	}
+
+	send(tcell.KeyDown, 0)
+	send(tcell.KeyRune, 'r')
+	expect("Remove start.example?")
+	send(tcell.KeyEnter, 0)
+	expect("Removal canceled.")
+	send(tcell.KeyRune, 'r')
+	expect("Remove start.example?")
+	send(tcell.KeyRight, 0)
+	send(tcell.KeyEnter, 0)
+	expect("Removed start.example.")
+	quit()
+	if got := cli("list"); got != "added.example\tdisabled\n" {
+		t.Fatalf("CLI saw %q after removal", got)
+	}
+
+	send, expect, quit = start()
+	expect("disabled  added.example")
+	cli("enable", "added.example")
+	send(tcell.KeyRune, 'f')
+	expect("enabled   added.example")
+	quit()
+}

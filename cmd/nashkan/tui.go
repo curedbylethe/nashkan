@@ -1,0 +1,173 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+
+	"github.com/curedbylethe/nashkan/internal/domainrules"
+)
+
+type rulesUI struct {
+	app     *tview.Application
+	store   domainrules.Store
+	pages   *tview.Pages
+	layout  *tview.Flex
+	list    *tview.List
+	input   *tview.InputField
+	status  *tview.TextView
+	reload  *tview.TextView
+	entries []domainrules.Entry
+}
+
+func runTUI(store domainrules.Store) error {
+	app := tview.NewApplication().EnablePaste(true)
+	configureRulesUI(app, store)
+	return app.Run()
+}
+
+func configureRulesUI(app *tview.Application, store domainrules.Store) {
+	ui := &rulesUI{
+		app:    app,
+		store:  store,
+		pages:  tview.NewPages(),
+		layout: tview.NewFlex().SetDirection(tview.FlexRow),
+		list:   tview.NewList().ShowSecondaryText(false),
+		input:  tview.NewInputField().SetLabel("Add domain (Enter to save, Esc to cancel) "),
+		status: tview.NewTextView(),
+		reload: tview.NewTextView(),
+	}
+	ui.list.SetBorder(true).SetTitle(" Saved domains ")
+	ui.list.SetInputCapture(ui.handleListKey)
+	ui.input.SetDoneFunc(ui.finishAdd)
+	keys := tview.NewTextView().SetText("↑/↓ Move   a Add   e Enable   d Disable   r Remove   f Refresh   q Quit")
+	ui.layout.AddItem(ui.list, 0, 1, true).
+		AddItem(keys, 2, 0, false).
+		AddItem(ui.input, 0, 0, false).
+		AddItem(ui.status, 3, 0, false).
+		AddItem(ui.reload, 0, 0, false)
+	ui.pages.AddPage("rules", ui.layout, true, true)
+	if err := ui.refresh(""); err != nil {
+		ui.status.SetText(err.Error())
+	} else if len(ui.entries) == 0 {
+		ui.status.SetText("No domains saved. Press a to add one.")
+	}
+	app.SetRoot(ui.pages, true).SetFocus(ui.list)
+}
+
+func (ui *rulesUI) refresh(preferredHost string) error {
+	previous := ui.list.GetCurrentItem()
+	if preferredHost == "" && previous >= 0 && previous < len(ui.entries) {
+		preferredHost = ui.entries[previous].Host
+	}
+	entries, err := ui.store.List()
+	if err != nil {
+		return err
+	}
+	ui.entries = entries
+	ui.list.Clear()
+	selected := min(max(previous, 0), len(entries)-1)
+	for index, entry := range entries {
+		ui.list.AddItem(fmt.Sprintf("%-8s  %s", stateLabel(entry.Enabled), entry.Host), "", 0, nil)
+		if entry.Host == preferredHost {
+			selected = index
+		}
+	}
+	if len(entries) > 0 {
+		ui.list.SetCurrentItem(selected)
+	}
+	return nil
+}
+
+func (ui *rulesUI) handleListKey(event *tcell.EventKey) *tcell.EventKey {
+	if event.Key() != tcell.KeyRune {
+		return event
+	}
+	switch event.Rune() {
+	case 'q':
+		ui.app.Stop()
+	case 'a':
+		ui.status.SetText("")
+		ui.input.SetText("")
+		ui.layout.ResizeItem(ui.input, 1, 0)
+		ui.app.SetFocus(ui.input)
+	case 'f':
+		if err := ui.refresh(""); err != nil {
+			ui.status.SetText(err.Error())
+		} else {
+			ui.status.SetText("Refreshed saved domains.")
+		}
+	case 'e', 'd', 'r':
+		index := ui.list.GetCurrentItem()
+		if index < 0 || index >= len(ui.entries) {
+			ui.status.SetText("No domain selected. Press a to add one.")
+			return nil
+		}
+		host := ui.entries[index].Host
+		switch event.Rune() {
+		case 'e':
+			ui.update(domainrules.Enable, host)
+		case 'd':
+			ui.update(domainrules.Disable, host)
+		case 'r':
+			ui.confirmRemove(host)
+		}
+	default:
+		return event
+	}
+	return nil
+}
+
+func (ui *rulesUI) finishAdd(key tcell.Key) {
+	switch key {
+	case tcell.KeyEscape:
+		ui.status.SetText("Add canceled.")
+	case tcell.KeyEnter:
+		if !ui.update(domainrules.Add, ui.input.GetText()) {
+			return
+		}
+	default:
+		return
+	}
+	ui.layout.ResizeItem(ui.input, 0, 0)
+	ui.app.SetFocus(ui.list)
+}
+
+func (ui *rulesUI) confirmRemove(host string) {
+	modal := tview.NewModal().
+		SetText(fmt.Sprintf("Remove %s?", host)).
+		AddButtons([]string{"Cancel", "Remove"})
+	modal.SetDoneFunc(func(button int, _ string) {
+		ui.pages.RemovePage("remove")
+		ui.app.SetFocus(ui.list)
+		if button == 1 {
+			ui.update(domainrules.Remove, host)
+		} else {
+			ui.status.SetText("Removal canceled.")
+		}
+	})
+	ui.pages.AddPage("remove", modal, true, true)
+	ui.app.SetFocus(modal)
+}
+
+// update reports whether the operation succeeded, so the add prompt can stay
+// open for correction after an error.
+func (ui *rulesUI) update(operation domainrules.Operation, input string) bool {
+	host, changed, err := ui.store.Update(operation, input)
+	if err != nil {
+		ui.status.SetText(err.Error())
+		return false
+	}
+	message := fmt.Sprintf("%s is already %s.", host, stateLabel(operation == domainrules.Enable))
+	if changed {
+		message = updateMessage(operation, host)
+		ui.reload.SetText(browserApply)
+		ui.layout.ResizeItem(ui.reload, 4, 0)
+	}
+	if err := ui.refresh(host); err != nil {
+		message += " Refresh failed. Press f to retry. " + err.Error()
+	}
+	ui.status.SetText(message)
+	return true
+}
