@@ -168,13 +168,23 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 		t.Fatal("long hostname remained saved after confirmation")
 	}
 
+	cli("disable", "payments-api-production-edge-02.example.com")
 	setState := startMockControl(t, path)
 	setState(proxy.Status{RulesDigest: ""}, http.StatusOK)
 	send, expect, quit = start(40, 11)
 	expect("-01.example.com")
 	send(tcell.KeyRune, 'd')
-	expect("Proxy loaded rules and closed site")
+	expect("Proxy loaded rules. New tab if cached.")
 	send(tcell.KeyRune, 'e')
 	expect("PAC: new URL.")
+	send(tcell.KeyDown, 0)
+	expect("-02.example.com")
+	send(tcell.KeyRune, 'r')
+	expect("y Remove  Esc Cancel")
+	send(tcell.KeyRune, 'y')
+	expect("Proxy loaded rules. New tab if cached.")
 	quit()
+	if got := cli("list"); strings.Contains(got, "payments-api-production-edge-02.example.com") {
+		t.Fatal("disabled domain remained saved after removal")
+	}
 }

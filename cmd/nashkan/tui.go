@@ -201,7 +201,7 @@ func syncProxyTUIMessage(rulesPath string, operation domainrules.Operation, dige
 		return "Proxy loaded newer rules from another change. Press f to refresh."
 	}
 	if operation == domainrules.Disable || operation == domainrules.Remove {
-		return "Proxy loaded rules and closed site tunnels. New tab if cached."
+		return "Proxy loaded rules. New tab if cached."
 	}
 	return "Loaded. cmux: new tab; Safari: new window; PAC: new URL."
 }
