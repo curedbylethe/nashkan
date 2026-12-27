@@ -148,3 +148,12 @@ func TestMissingHomeStillAllowsAnExplicitPath(t *testing.T) {
 		t.Fatalf("explicit path: exit %d, stderr %q", code, &info)
 	}
 }
+
+func TestVersion(t *testing.T) {
+	t.Setenv("HOME", "")
+	var out, info bytes.Buffer
+	code := run([]string{"--version"}, &out, &info)
+	if name, version, _ := strings.Cut(strings.TrimSpace(out.String()), " "); code != 0 || name != "nashkan" || version == "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, &out, &info)
+	}
+}

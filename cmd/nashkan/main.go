@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 
 	"golang.org/x/term"
 
@@ -24,6 +25,7 @@ func run(args []string, out, errOut io.Writer) int {
 	flags.SetOutput(errOut)
 	defaultPath, pathErr := defaultRulesPath()
 	path := flags.String("rules", defaultPath, "Path to the rules file")
+	showVersion := flags.Bool("version", false, "Print the version and exit")
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
@@ -34,6 +36,15 @@ func run(args []string, out, errOut io.Writer) int {
 			return 0
 		}
 		return 2
+	}
+	if *showVersion {
+		// Go records the module version for tagged, go install and Git checkout builds.
+		if build, ok := debug.ReadBuildInfo(); ok {
+			fmt.Fprintln(out, "nashkan", build.Main.Version)
+			return 0
+		}
+		fmt.Fprintln(errOut, "nashkan: this build has no version information")
+		return 1
 	}
 	if *path == "" && pathErr != nil {
 		fmt.Fprintf(errOut, "nashkan: find the default rules file: %v (use -rules to select one)\n", pathErr)
