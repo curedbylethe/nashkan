@@ -19,6 +19,21 @@ The overlay VPN published the Wi-Fi router as its own DNS server. An address
 alone therefore cannot show which network a DNS server belongs to. Nashkan
 uses the service that holds the record.
 
+## Sleep, VPN changes and Safari
+
+The maintainer ran these checks by hand on the same Mac, on a phone hotspot
+over Wi-Fi. A loop requested the reflector through `nashkan serve` with a
+0.5-second pause between requests.
+
+| Action | Observation |
+| --- | --- |
+| Sleep, then wake | Requests returned `200` again without a restart. |
+| VPN off, then on | Requests kept returning `200`. |
+| `sudo nashkan system` without flags | A new Safari window showed the address without the VPN. |
+
+The maintainer saw little change in the time between responses. Exact recovery
+times were not recorded.
+
 ## Why direct DNS failed
 
 macOS local network privacy blocked it. A direct query to the Wi-Fi DNS server
@@ -59,12 +74,11 @@ log stream --info --predicate 'process == "mDNSResponder" AND eventMessage CONTA
 
 ## Not tested
 
-- Live changes between Wi-Fi, Ethernet and hotspots, sleep and wake, and a VPN
-  that connects or disconnects. Unit tests cover the choice and the switch.
-  The recovery time is not measured.
+- A live switch between two physical networks, such as Wi-Fi to Ethernet or a
+  USB hotspot. Unit tests cover the choice and the switch.
+- Exact recovery times after any network change.
 - Two connected physical networks, IPv6 on the physical network, and an Intel
   Mac. The Intel build compiles.
-- `nashkan system` with discovery. It shares the discovery code with `serve`.
 - Any launchd job. An approved test must confirm the lookup from an agent.
 - Whether macOS shows a permission prompt for an agent, and whether an ad hoc
   signed program keeps the permission after an update. The parts of TN3179

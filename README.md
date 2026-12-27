@@ -158,8 +158,8 @@ reason for the choice. An address family that the network lacks is not used.
 New selected connections follow network changes without a restart. A tunnel
 closes when its local address is gone. If there is no usable network, selected
 sites fail and `network_error` names the missing part. They do not move to the
-VPN. Other sites keep their normal route. Live network changes and discovery
-with `nashkan system` are [not yet tested](network-results.md#not-tested).
+VPN. Other sites keep their normal route. A switch
+between two physical networks is [not yet tested](network-results.md#not-tested).
 
 Nashkan asks the macOS resolver to use the chosen network's own DNS server. It
 does not use a public DNS server as a substitute. If any DNS server set for a
