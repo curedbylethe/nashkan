@@ -3,10 +3,36 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// The test binary acts as nashkan when a test starts it with this variable.
+func TestMain(m *testing.M) {
+	if os.Getenv("NASHKAN_TEST_MAIN") != "" {
+		main()
+	}
+	os.Exit(m.Run())
+}
+
+func TestStartWithoutACommand(t *testing.T) {
+	start := func(name string, args ...string) (string, error) {
+		cmd := exec.Command(name, args...)
+		cmd.Env = append(os.Environ(), "NASHKAN_TEST_MAIN=1", "TERM=xterm-256color", "HOME="+t.TempDir())
+		cmd.Stdin = strings.NewReader("q")
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+	// script(1) runs its command in a new terminal.
+	if output, err := start("/usr/bin/script", "-q", "/dev/null", os.Args[0]); err != nil || !strings.Contains(output, "Saved domains") {
+		t.Errorf("in a terminal: err = %v, output %q", err, output)
+	}
+	if output, err := start(os.Args[0]); err == nil || !strings.Contains(output, "Usage") {
+		t.Errorf("without a terminal: err = %v, output %q", err, output)
+	}
+}
 
 func TestCommandLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
@@ -32,6 +58,8 @@ func TestCommandLifecycle(t *testing.T) {
 		{[]string{"enable", "a.example"}, 1, "", "add it first"},
 		{[]string{"add", "https://a.example"}, 1, "", "without a scheme"},
 		{[]string{"remove"}, 2, "", "Usage"},
+		{nil, 2, "", "Usage"},
+		{[]string{""}, 2, "", "Usage"},
 		{[]string{"list"}, 0, "z.example\tdisabled\n", ""},
 	} {
 		var out, info bytes.Buffer
