@@ -182,7 +182,7 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 	send(tcell.KeyRune, 'r')
 	expect("y Remove  Esc Cancel")
 	send(tcell.KeyRune, 'y')
-	expect("Proxy loaded rules. New tab if cached.")
+	expect("PAC: new URL.")
 	quit()
 	if got := cli("list"); strings.Contains(got, "payments-api-production-edge-02.example.com") {
 		t.Fatal("disabled domain remained saved after removal")
