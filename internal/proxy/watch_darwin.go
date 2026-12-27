@@ -47,7 +47,7 @@ func startRulesWatcher(ctx context.Context, path string, onChange func()) (<-cha
 	}
 	syscall.CloseOnExec(kq)
 
-	dirFD, err := syscall.Open(filepath.Dir(path), syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	dirFD, err := syscall.Open(filepath.Dir(path), syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		_ = syscall.Close(kq)
 		return nil, err
@@ -156,7 +156,7 @@ func watchFile(kq int, path string, prevFD int) (int, fileFingerprint) {
 	if prevFD >= 0 {
 		_ = syscall.Close(prevFD)
 	}
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return -1, statFingerprint(path)
 	}
@@ -164,6 +164,10 @@ func watchFile(kq int, path string, prevFD int) (int, fileFingerprint) {
 	if err := syscall.Fstat(fd, &st); err != nil {
 		_ = syscall.Close(fd)
 		return -1, statFingerprint(path)
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		_ = syscall.Close(fd)
+		return -1, fingerprintFromStat(&st)
 	}
 	ev := []syscall.Kevent_t{{
 		Ident:  uint64(fd),
