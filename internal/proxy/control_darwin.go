@@ -1,0 +1,170 @@
+package proxy
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/curedbylethe/nashkan/internal/domainrules"
+)
+
+const maxUnixSocketPath = 100
+
+var ErrProxyNotRunning = errors.New("no running proxy found")
+
+// ControlSocketPath derives a private Unix socket path for a rules file.
+// It hashes the resolved path into a per-user temp directory to stay under
+// macOS's 104-byte sun_path limit.
+func ControlSocketPath(rulesPath string) (string, error) {
+	resolved, err := domainrules.ResolvePath(rulesPath)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(resolved))
+	name := hex.EncodeToString(sum[:8]) + ".sock"
+	uidDir := fmt.Sprintf("nashkan-%d", os.Getuid())
+	sock := filepath.Join(os.TempDir(), uidDir, name)
+	if len(sock) > maxUnixSocketPath {
+		sock = filepath.Join("/tmp", uidDir, name)
+	}
+	return sock, nil
+}
+
+func ensurePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("create control directory: %w", err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect control directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("control directory %q must be a real directory", dir)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(stat.Uid) != os.Getuid() {
+		return fmt.Errorf("control directory %q is not owned by the current user", dir)
+	}
+	if info.Mode().Perm() != 0700 {
+		if err := os.Chmod(dir, 0700); err != nil {
+			return fmt.Errorf("secure control directory: %w", err)
+		}
+	}
+	return nil
+}
+
+func listenControl(sockPath string) (net.Listener, error) {
+	if err := ensurePrivateDir(filepath.Dir(sockPath)); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(sockPath)
+	if err == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return nil, fmt.Errorf("control path %q is not a Unix socket", sockPath)
+		}
+		conn, dialErr := net.DialTimeout("unix", sockPath, 200*time.Millisecond)
+		if dialErr == nil {
+			_ = conn.Close()
+			return nil, errors.New("another nashkan proxy is already running for this rules file")
+		}
+		if err := os.Remove(sockPath); err != nil {
+			return nil, fmt.Errorf("remove stale control socket: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("inspect control socket: %w", err)
+	}
+
+	listener, err := net.Listen("unix", sockPath)
+	if err != nil {
+		return nil, fmt.Errorf("listen on control socket: %w", err)
+	}
+	if err := os.Chmod(sockPath, 0600); err != nil {
+		_ = listener.Close()
+		_ = os.Remove(sockPath)
+		return nil, fmt.Errorf("secure control socket: %w", err)
+	}
+	return listener, nil
+}
+
+func controlHandler(p *proxy) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, p.status())
+	})
+	mux.HandleFunc("POST /reload", func(w http.ResponseWriter, _ *http.Request) {
+		st, err := p.reload()
+		code := http.StatusOK
+		if err != nil {
+			code = http.StatusUnprocessableEntity
+		}
+		writeJSON(w, code, st)
+	})
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, statusCode int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func QueryStatus(ctx context.Context, rulesPath string) (Status, error) {
+	return doControl(ctx, rulesPath, http.MethodGet, "/status")
+}
+
+func RequestReload(ctx context.Context, rulesPath string) (Status, error) {
+	return doControl(ctx, rulesPath, http.MethodPost, "/reload")
+}
+
+func doControl(ctx context.Context, rulesPath, method, path string) (Status, error) {
+	sockPath, err := ControlSocketPath(rulesPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Status{}, ErrProxyNotRunning
+		}
+		return Status{}, err
+	}
+	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
+	transport := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", sockPath)
+		},
+	}
+	defer transport.CloseIdleConnections()
+
+	client := &http.Client{Transport: transport}
+	req, err := http.NewRequestWithContext(ctx, method, "http://nashkan"+path, nil)
+	if err != nil {
+		return Status{}, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+			return Status{}, ErrProxyNotRunning
+		}
+		return Status{}, err
+	}
+	defer resp.Body.Close()
+
+	var st Status
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		return Status{}, fmt.Errorf("decode proxy %s response: %w", path, err)
+	}
+	if resp.StatusCode == http.StatusUnprocessableEntity && st.LastError != "" {
+		return st, fmt.Errorf("%s", st.LastError)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return st, fmt.Errorf("proxy %s returned %s", path, resp.Status)
+	}
+	return st, nil
+}

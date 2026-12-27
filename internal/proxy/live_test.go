@@ -1,0 +1,517 @@
+package proxy
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/curedbylethe/nashkan/internal/domainrules"
+)
+
+func TestHelperProcessWriter(t *testing.T) {
+	if os.Getenv("NASHKAN_PROXY_WRITER_HELPER") != "1" {
+		return
+	}
+	rulesPath := os.Getenv("NASHKAN_WRITER_RULES")
+	prefix := os.Getenv("NASHKAN_WRITER_PREFIX")
+	count, err := strconv.Atoi(os.Getenv("NASHKAN_WRITER_COUNT"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bad count: %v\n", err)
+		os.Exit(2)
+	}
+	store := domainrules.Store{Path: rulesPath}
+	for i := range count {
+		host := fmt.Sprintf("%s-%d.test", prefix, i%4)
+		var op domainrules.Operation
+		switch i % 3 {
+		case 0:
+			op = domainrules.Add
+		case 1:
+			op = domainrules.Disable
+		default:
+			op = domainrules.Enable
+		}
+		_, err := store.Update(op, host)
+		if err != nil && op == domainrules.Add {
+			_, err = store.Update(domainrules.Enable, host)
+		}
+		if err != nil && op != domainrules.Add {
+			_, err = store.Update(domainrules.Add, host)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "writer %s step %d (%s %s): %v\n", prefix, i, op, host, err)
+			os.Exit(1)
+		}
+	}
+	os.Exit(0)
+}
+
+func startTestLiveServer(t *testing.T, rulesPath string, sel, ord upstream) *liveServer {
+	t.Helper()
+	ls, err := startServer(context.Background(), serverConfig{
+		rulesPath: rulesPath,
+		selected:  sel,
+		ordinary:  ord,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ls.Close() })
+	return ls
+}
+
+func staticUpstream(label, ip string, originAddr string, onDial func(string)) upstream {
+	addr := netip.MustParseAddr(ip)
+	return upstream{
+		label: label,
+		resolve: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{addr}, nil
+		},
+		dial: func(ctx context.Context, _, address string) (net.Conn, error) {
+			if onDial != nil {
+				onDial(address)
+			}
+			return new(net.Dialer).DialContext(ctx, "tcp4", originAddr)
+		},
+	}
+}
+
+func TestLiveReloadExternalEditsAndMeasuredClose(t *testing.T) {
+	origin := startEchoOrigin(t)
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rulesPath, []byte(`{"site.test":true,"keep.test":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	dials := make(chan string, 32)
+	recordDial := func(addr string) { dials <- addr }
+	ls := startTestLiveServer(t, rulesPath,
+		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), recordDial),
+		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), recordDial),
+	)
+
+	// Hold one selected tunnel on site.test and one on keep.test.
+	siteConn, siteReader, resp := openConnect(t, ls.Addr(), "site.test", "")
+	defer siteConn.Close()
+	if resp.StatusCode != 200 || <-dials != "192.0.2.1:443" {
+		t.Fatalf("site.test initial route failed: status=%d", resp.StatusCode)
+	}
+	keepConn, keepReader, resp := openConnect(t, ls.Addr(), "keep.test", "")
+	defer keepConn.Close()
+	if resp.StatusCode != 200 || <-dials != "192.0.2.1:443" {
+		t.Fatalf("keep.test initial route failed: status=%d", resp.StatusCode)
+	}
+
+	// Disable site.test via Store.Update (atomic rename) without calling POST /reload.
+	start := time.Now()
+	res, err := (domainrules.Store{Path: rulesPath}).Update(domainrules.Disable, "site.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	closedCh := make(chan error, 1)
+	go func() {
+		_, err := siteReader.Read(make([]byte, 1))
+		closedCh <- err
+	}()
+	select {
+	case err := <-closedCh:
+		if err == nil {
+			t.Fatal("site.test tunnel stayed readable after disable")
+		}
+		elapsed := time.Since(start)
+		t.Logf("selected tunnel closed after atomic disable in %v", elapsed)
+		if elapsed > 2*time.Second {
+			t.Fatalf("selected tunnel close took too long: %v", elapsed)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("site.test tunnel was not closed after disable")
+	}
+
+	waitForCondition(t, 2*time.Second, func() bool {
+		st, err := QueryStatus(context.Background(), rulesPath)
+		return err == nil && st.RulesDigest == res.Digest
+	}, "watcher did not load disabled snapshot")
+
+	// keep.test must remain open and echo traffic.
+	if _, err := keepConn.Write([]byte("alive")); err != nil {
+		t.Fatalf("write keep.test: %v", err)
+	}
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(keepReader, buf); err != nil || string(buf) != "alive" {
+		t.Fatalf("keep.test interrupted: %q, err=%v", buf, err)
+	}
+
+	// New request for disabled site.test uses ordinary route and succeeds.
+	ordConn, ordReader, resp := openConnect(t, ls.Addr(), "site.test", "ok")
+	defer ordConn.Close()
+	if resp.StatusCode != 200 || <-dials != "192.0.2.2:443" {
+		t.Fatalf("disabled site.test did not take ordinary route: status=%d", resp.StatusCode)
+	}
+	reply := make([]byte, 2)
+	if _, err := io.ReadFull(ordReader, reply); err != nil || string(reply) != "ok" {
+		t.Fatalf("disabled site.test echo failed: %q, err=%v", reply, err)
+	}
+
+	// In-place write re-enables site.test and closes the held ordinary tunnel.
+	if err := os.WriteFile(rulesPath, []byte(`{"site.test":true,"keep.test":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ordClosed := make(chan error, 1)
+	go func() {
+		_, err := ordReader.Read(make([]byte, 1))
+		ordClosed <- err
+	}()
+	select {
+	case err := <-ordClosed:
+		if err == nil {
+			t.Fatal("ordinary tunnel stayed open after enable")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("ordinary tunnel was not closed after in-place enable")
+	}
+
+	// Next request for site.test takes selected route again.
+	selConn, _, resp := openConnect(t, ls.Addr(), "site.test", "")
+	defer selConn.Close()
+	if resp.StatusCode != 200 || <-dials != "192.0.2.1:443" {
+		t.Fatalf("re-enabled site.test did not take selected route: status=%d", resp.StatusCode)
+	}
+
+	// Remove keep.test and verify its tunnel closes.
+	if _, err := (domainrules.Store{Path: rulesPath}).Update(domainrules.Remove, "keep.test"); err != nil {
+		t.Fatal(err)
+	}
+	keepClosed := make(chan error, 1)
+	go func() {
+		_, err := keepReader.Read(make([]byte, 1))
+		keepClosed <- err
+	}()
+	select {
+	case err := <-keepClosed:
+		if err == nil {
+			t.Fatal("keep.test stayed open after remove")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("keep.test tunnel was not closed after remove")
+	}
+}
+
+func TestLiveInvalidMissingAndUnreadableFiles(t *testing.T) {
+	origin := startEchoOrigin(t)
+	dir := t.TempDir()
+	rulesPath := filepath.Join(dir, "rules.json")
+	valid := `{"good.test":true}`
+	if err := os.WriteFile(rulesPath, []byte(valid), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dials := make(chan string, 8)
+	ls := startTestLiveServer(t, rulesPath,
+		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), func(a string) { dials <- a }),
+		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), func(a string) { dials <- a }),
+	)
+	origDigest := ls.Status().RulesDigest
+
+	assertStillGood := func(label string) {
+		t.Helper()
+		st, err := RequestReload(context.Background(), rulesPath)
+		if err == nil {
+			t.Fatalf("%s: expected reload error", label)
+		}
+		if st.RulesDigest != origDigest || st.LastError == "" {
+			t.Fatalf("%s: unexpected status %+v", label, st)
+		}
+		conn, _, resp := openConnect(t, ls.Addr(), "good.test", "")
+		_ = conn.Close()
+		if resp.StatusCode != 200 || <-dials != "192.0.2.1:443" {
+			t.Fatalf("%s: lost last good route (status=%d)", label, resp.StatusCode)
+		}
+	}
+
+	// Invalid JSON.
+	if err := os.WriteFile(rulesPath, []byte(`{"good.test":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertStillGood("invalid")
+
+	// Missing file.
+	if err := os.Remove(rulesPath); err != nil {
+		t.Fatal(err)
+	}
+	assertStillGood("missing")
+
+	// Unreadable file (skip if running as root).
+	if os.Geteuid() != 0 {
+		if err := os.WriteFile(rulesPath, []byte(valid), 0000); err != nil {
+			t.Fatal(err)
+		}
+		assertStillGood("unreadable")
+		if err := os.Chmod(rulesPath, 0600); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := os.WriteFile(rulesPath, []byte(valid), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Restoring valid content clears LastError via watcher or reload.
+	waitForCondition(t, 2*time.Second, func() bool {
+		st, err := QueryStatus(context.Background(), rulesPath)
+		return err == nil && st.RulesDigest == origDigest && st.LastError == ""
+	}, "LastError did not clear after restoring valid rules file")
+}
+
+func TestLiveRestartStaleSocketAndDuplicateProxy(t *testing.T) {
+	origin := startEchoOrigin(t)
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rulesPath, []byte(`{"first.test":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sel := staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil)
+	ord := staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), nil)
+
+	ls1, err := startServer(context.Background(), serverConfig{rulesPath: rulesPath, selected: sel, ordinary: ord})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDigest := ls1.Status().RulesDigest
+	sockPath := ls1.sockPath
+
+	// Starting a second proxy for the same rules file fails.
+	if lsDup, err := startServer(context.Background(), serverConfig{rulesPath: rulesPath, selected: sel, ordinary: ord}); err == nil {
+		_ = lsDup.Close()
+		t.Fatal("expected duplicate proxy startup to fail")
+	}
+
+	if err := ls1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(sockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("control socket remained after close: %v", err)
+	}
+	if _, err := QueryStatus(context.Background(), rulesPath); !errors.Is(err, ErrProxyNotRunning) {
+		t.Fatalf("expected ErrProxyNotRunning after close, got %v", err)
+	}
+
+	// Simulate a stale Unix socket left behind by a crash.
+	if err := ensurePrivateDir(filepath.Dir(sockPath)); err != nil {
+		t.Fatal(err)
+	}
+	staleFD, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Bind(staleFD, &syscall.SockaddrUnix{Name: sockPath}); err != nil {
+		_ = syscall.Close(staleFD)
+		t.Fatal(err)
+	}
+	_ = syscall.Close(staleFD)
+
+	// Edit rules while stopped and start a new proxy.
+	res, err := (domainrules.Store{Path: rulesPath}).Update(domainrules.Add, "second.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls2 := startTestLiveServer(t, rulesPath, sel, ord)
+	st, err := QueryStatus(context.Background(), rulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.RulesDigest != res.Digest || st.RulesDigest == oldDigest {
+		t.Fatalf("after restart digest = %s, want %s (old %s)", st.RulesDigest, res.Digest, oldDigest)
+	}
+
+	// Socket permissions must remain 0600 and directory 0700.
+	info, err := os.Lstat(ls2.sockPath)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("control socket perm = %v, err=%v", info, err)
+	}
+	dirInfo, err := os.Lstat(filepath.Dir(ls2.sockPath))
+	if err != nil || dirInfo.Mode().Perm() != 0700 {
+		t.Fatalf("control dir perm = %v, err=%v", dirInfo, err)
+	}
+}
+
+func TestLiveMultiProcessRaceAndConvergence(t *testing.T) {
+	origin := startEchoOrigin(t)
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rulesPath, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ls := startTestLiveServer(t, rulesPath,
+		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil),
+		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), nil),
+	)
+
+	var wg sync.WaitGroup
+	stopClients := make(chan struct{})
+	for c := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; ; i++ {
+				select {
+				case <-stopClients:
+					return
+				default:
+				}
+				host := fmt.Sprintf("w%d-%d.test", id%2, i%4)
+				conn, _, err := tryOpenConnect(ls.Addr(), host)
+				if err == nil {
+					_ = conn.Close()
+				}
+			}
+		}(c)
+	}
+
+	writerErrs := make(chan error, 3)
+	for w := range 3 {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcessWriter$")
+		cmd.Env = append(os.Environ(),
+			"NASHKAN_PROXY_WRITER_HELPER=1",
+			"NASHKAN_WRITER_RULES="+rulesPath,
+			fmt.Sprintf("NASHKAN_WRITER_PREFIX=w%d", w),
+			"NASHKAN_WRITER_COUNT=15",
+		)
+		go func() {
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				writerErrs <- fmt.Errorf("%v: %s", err, out)
+				return
+			}
+			writerErrs <- nil
+		}()
+	}
+	for range 3 {
+		if err := <-writerErrs; err != nil {
+			close(stopClients)
+			wg.Wait()
+			t.Fatal(err)
+		}
+	}
+	close(stopClients)
+	wg.Wait()
+
+	finalRules, err := domainrules.Read(rulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDigest := domainrules.Digest(finalRules)
+	waitForCondition(t, 3*time.Second, func() bool {
+		st, err := QueryStatus(context.Background(), rulesPath)
+		return err == nil && st.RulesDigest == wantDigest && st.LastError == ""
+	}, "proxy did not converge to final saved rules digest")
+}
+
+func tryOpenConnect(proxyAddr, host string) (net.Conn, *http.Response, error) {
+	conn, err := net.DialTimeout("tcp", proxyAddr, time.Second)
+	if err != nil {
+		return nil, nil, err
+	}
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := fmt.Fprintf(conn, "CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n", host, host); err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	_ = resp.Body.Close()
+	return conn, resp, nil
+}
+
+func TestLiveNoLeakedTunnelsOrGoroutines(t *testing.T) {
+	origin := startEchoOrigin(t)
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rulesPath, []byte(`{"leak.test":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ls := startTestLiveServer(t, rulesPath,
+		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil),
+		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), nil),
+	)
+	time.Sleep(50 * time.Millisecond)
+	baseGoroutines := runtime.NumGoroutine()
+
+	conns := make([]net.Conn, 0, 20)
+	for i := range 20 {
+		host := "leak.test"
+		if i%2 == 1 {
+			host = "other.test"
+		}
+		conn, _, resp := openConnect(t, ls.Addr(), host, "")
+		if resp.StatusCode != 200 {
+			_ = conn.Close()
+			t.Fatalf("tunnel %d status = %d", i, resp.StatusCode)
+		}
+		conns = append(conns, conn)
+	}
+
+	// Disable leak.test to close half the tunnels from the proxy side.
+	if err := os.WriteFile(rulesPath, []byte(`{"leak.test":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RequestReload(context.Background(), rulesPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
+
+	waitForCondition(t, 2*time.Second, func() bool {
+		st := ls.Status()
+		ls.proxy.mu.Lock()
+		mapLen := len(ls.proxy.tunnels)
+		ls.proxy.mu.Unlock()
+		return st.SelectedTunnels == 0 && st.OrdinaryTunnels == 0 && mapLen == 0
+	}, "tracking entries leaked after tunnels closed")
+
+	waitForCondition(t, 2*time.Second, func() bool {
+		return runtime.NumGoroutine() <= baseGoroutines+2
+	}, fmt.Sprintf("goroutines leaked: base=%d now=%d", baseGoroutines, runtime.NumGoroutine()))
+}
+
+func TestControlSocketPathStaysShortForDeepPaths(t *testing.T) {
+	deepDir := filepath.Join(t.TempDir(), strings.Repeat("nested-dir-", 10))
+	if err := os.MkdirAll(deepDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rulesPath := filepath.Join(deepDir, "rules.json")
+	if err := os.WriteFile(rulesPath, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sockPath, err := ControlSocketPath(rulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sockPath) > maxUnixSocketPath {
+		t.Fatalf("socket path length = %d (%q), want <= %d", len(sockPath), sockPath, maxUnixSocketPath)
+	}
+	origin := startEchoOrigin(t)
+	ls := startTestLiveServer(t, rulesPath,
+		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil),
+		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), nil),
+	)
+	if _, err := QueryStatus(context.Background(), rulesPath); err != nil {
+		t.Fatalf("QueryStatus on deep path failed: %v", err)
+	}
+	_ = ls
+}
