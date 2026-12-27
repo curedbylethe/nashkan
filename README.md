@@ -42,8 +42,9 @@ and disabled rules stay saved until removed. `list` prints one tab-separated
 hostname and state per line in hostname order. `status` queries the running
 proxy over a private Unix socket and prints the loaded and saved rule digests
 (`rules_digest`, `saved_digest`, `in_sync`), rule counts (`rules`, `enabled`),
-open tunnel counts (`tunnels_selected`, `tunnels_ordinary`), and `last_error`
-when the last reload failed. Feedback goes to standard error. Invalid
+open tunnel counts (`tunnels_selected`, `tunnels_ordinary`), the physical
+`network` in use or a `network_error`, and `last_error` when the last reload
+failed. Feedback goes to standard error. Invalid
 commands, failed edits, and `status` when no proxy is running return a nonzero
 exit status. Without a command, `nashkan` opens the interactive list in a
 terminal. In a script it prints the usage and exits with status 2.
@@ -89,12 +90,12 @@ cp -n rules.json "$HOME/Library/Application Support/Nashkan/rules.json"
 
 ## Route sites in everyday browsers
 
-With the VPN connected, choose the [physical interface and its DNS resolver](#split-browser-https-by-hostname).
 Run the foreground command from your account with `sudo` and give the binary's
-full path if it is outside sudo's search path.
+full path if it is outside sudo's search path. Nashkan [finds the physical
+network](#choose-the-physical-network) under the VPN.
 
 ```sh
-sudo "$(command -v nashkan)" system -interface en0 -resolver "$physical_dns"
+sudo "$(command -v nashkan)" system
 ```
 
 This command uses your rules and publishes a temporary, device-wide proxy
@@ -132,27 +133,51 @@ it also needs the physical route. Unlisted and disabled hosts, including
 third-party dependencies, follow the ordinary upstream route. Use Punycode
 for internationalized names.
 
-With the VPN connected, choose the physical interface and its DNS resolver.
-On DHCP Wi-Fi, `ipconfig getoption en0 domain_name_server` can show the resolver
-advertised for `en0`. Use a reachable resolver from that network. Add the
-interface zone to a link-local IPv6 resolver address.
+With the VPN connected, start the proxy.
 
 ```sh
-nashkan serve -interface en0 -resolver "$physical_dns"
+nashkan serve
 ```
 
-If selected domains fail with a DNS error, start the proxy from Terminal.app.
-In one tested setup, the proxy could not reach the Wi-Fi resolver when another
-terminal app started it.
-
 Keep the process running. It prints a loopback `proxy=` URL and an inline
-`pac=` URL from the same rule snapshot. Selected DNS and HTTPS sockets use
-the configured interface. The browser verifies the origin's TLS certificate
+`pac=` URL from the same rule snapshot. Selected DNS and HTTPS use the
+physical network. The browser verifies the origin's TLS certificate
 through the CONNECT tunnel. The proxy supports DNS hostnames with public addresses and HTTPS on port 443.
 For private HTTPS services in a fixed-proxy profile, add those hostnames to
 the profile's bypass list so the browser uses the normal system route.
 Plain HTTP sent to the fixed proxy returns an error. PAC clients send HTTP
 over the ordinary route.
+
+### Choose the physical network
+
+`nashkan serve` and `nashkan system` use the first connected Wi-Fi, Ethernet or
+USB network in the macOS service order that has a router and a DNS server.
+VPNs are never candidates. Run `nashkan status` to see the network and the
+reason for the choice. An address family that the network lacks is not used.
+
+New selected connections follow network changes without a restart. A tunnel
+closes when its local address is gone. If there is no usable network, selected
+sites fail and `network_error` names the missing part. They do not move to the
+VPN. Other sites keep their normal route.
+
+Nashkan asks the macOS resolver to use the chosen network's own DNS server. It
+does not use a public DNS server as a substitute. If any DNS server set for a
+network is a loopback address, Nashkan skips that network.
+
+| Flag | Effect |
+| --- | --- |
+| `-interface en7` | Use the network on this interface. |
+| `-resolver 192.0.2.1` | Send selected DNS queries directly to this address. |
+
+Use one flag to keep discovery for the other value. With both flags, Nashkan
+does not follow network changes. PPPoE and dial-up connections need
+`-interface`. Add the interface zone to a link-local IPv6 resolver address. A
+build without CGO needs both flags.
+
+macOS local network privacy can block direct queries to a `-resolver` on the
+local network. If selected domains fail with a DNS error, remove `-resolver` or
+start the proxy from Terminal.app. See [the network discovery
+results](network-results.md) for the evidence.
 
 ### Use a dedicated cmux browser profile
 
@@ -201,8 +226,8 @@ a fixed proxy, so use the dedicated-profile procedure above for cmux.
 
 Open an approved domestic site and a separate approved HTTPS source-address
 reflector. Compare the reflector's result with its ordinary probe result.
-Match the domestic host's selected TCP socket and the DNS socket's local
-address to the physical interface. Use the site request log to identify any
+Match the domestic host's selected TCP socket to the physical interface, and
+[check the interface of the DNS query](network-results.md#repeat-the-dns-check). Use the site request log to identify any
 redirect, required subdomain, or third-party host that took the ordinary
 route. DNS logging covers lookups performed by Nashkan and does not establish
 whether the browser makes independent lookups.
