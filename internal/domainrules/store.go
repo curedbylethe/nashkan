@@ -12,6 +12,9 @@ import (
 
 type Store struct {
 	Path string
+	// CreateDir reads a missing parent directory as an empty rule set, and
+	// lets Update create that directory for this user only.
+	CreateDir bool
 }
 
 type Entry struct {
@@ -30,6 +33,9 @@ const (
 
 func (s Store) List() ([]Entry, error) {
 	path, err := resolvePath(s.Path)
+	if s.CreateDir && errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve rules path %q: %w", s.Path, err)
 	}
@@ -87,6 +93,11 @@ func (s Store) Update(operation Operation, input string) (host string, changed b
 		return "", false, fmt.Errorf("invalid hostname %q: %w (enter a name such as example.com without a scheme, port, or path)", input, err)
 	}
 
+	if s.CreateDir {
+		if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
+			return host, false, fmt.Errorf("create rules directory: %w", err)
+		}
+	}
 	path, err := resolvePath(s.Path)
 	if err != nil {
 		return host, false, fmt.Errorf("resolve rules path %q: %w", s.Path, err)

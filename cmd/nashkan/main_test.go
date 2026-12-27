@@ -48,3 +48,75 @@ func TestCommandLifecycle(t *testing.T) {
 		t.Fatalf("rules permissions = %v", info.Mode().Perm())
 	}
 }
+
+func TestDefaultRulesDoNotDependOnTheFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	folder := t.TempDir()
+	t.Chdir(folder)
+	dir := filepath.Join(home, "Library", "Application Support", "Nashkan")
+	const notice = "nashkan -rules rules.json"
+	nashkan := func(wantCode int, args ...string) (string, string) {
+		t.Helper()
+		var out, info bytes.Buffer
+		if code := run(args, &out, &info); code != wantCode {
+			t.Fatalf("%v: exit %d, stderr %q", args, code, &info)
+		}
+		return out.String(), info.String()
+	}
+
+	if out, info := nashkan(0, "list"); out != "" || info != "" {
+		t.Fatalf("first list: stdout %q, stderr %q", out, info)
+	}
+	nashkan(1, "add", "https://a.example")
+	if _, err := os.Stat(filepath.Join(home, "Library")); !os.IsNotExist(err) {
+		t.Fatalf("reading or a rejected name created a directory: %v", err)
+	}
+
+	const old = `{"old.example":true}`
+	if err := os.WriteFile("rules.json", []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, info := nashkan(0, "list"); out != "" || !strings.Contains(info, notice) || !strings.Contains(info, dir) {
+		t.Fatalf("old file: stdout %q, stderr %q", out, info)
+	}
+	if out, info := nashkan(0, "-rules", "rules.json", "list"); out != "old.example\tenabled\n" || info != "" {
+		t.Fatalf("explicit old file: stdout %q, stderr %q", out, info)
+	}
+
+	nashkan(0, "add", "a.example")
+	for path, want := range map[string]os.FileMode{dir: 0700, filepath.Join(dir, "rules.json"): 0600} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != want {
+			t.Fatalf("%s: %v, err = %v, want %v", path, info, err, want)
+		}
+	}
+	if raw, err := os.ReadFile("rules.json"); err != nil || string(raw) != old {
+		t.Fatalf("old file changed: %q, err = %v", raw, err)
+	}
+	t.Chdir(t.TempDir())
+	if out, _ := nashkan(0, "list"); out != "a.example\tenabled\n" {
+		t.Fatalf("list from another folder: %q", out)
+	}
+	t.Chdir(folder)
+	if _, info := nashkan(0, "list"); info != "" {
+		t.Fatalf("notice after the first save: %q", info)
+	}
+
+	// An explicit path never creates its directory.
+	nashkan(1, "-rules", filepath.Join(home, "missing", "rules.json"), "add", "a.example")
+	nashkan(1, "-rules", filepath.Join(home, "missing", "rules.json"), "list")
+	if _, err := os.Stat(filepath.Join(home, "missing")); !os.IsNotExist(err) {
+		t.Fatalf("explicit path created its directory: %v", err)
+	}
+}
+
+func TestMissingHomeStillAllowsAnExplicitPath(t *testing.T) {
+	t.Setenv("HOME", "")
+	var out, info bytes.Buffer
+	if code := run([]string{"list"}, &out, &info); code != 1 || !strings.Contains(info.String(), "use -rules") {
+		t.Fatalf("exit %d, stderr %q", code, &info)
+	}
+	if code := run([]string{"-rules", filepath.Join(t.TempDir(), "rules.json"), "list"}, &out, &info); code != 0 {
+		t.Fatalf("explicit path: exit %d, stderr %q", code, &info)
+	}
+}
