@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/curedbylethe/nashkan/internal/domainrules"
 )
@@ -19,7 +20,8 @@ func main() {
 func run(args []string, out, errOut io.Writer) int {
 	flags := flag.NewFlagSet("nashkan", flag.ContinueOnError)
 	flags.SetOutput(errOut)
-	path := flags.String("rules", "rules.json", "Path to the browser proxy's rule file")
+	defaultPath, pathErr := defaultRulesPath()
+	path := flags.String("rules", defaultPath, "Path to the rules file")
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] {list|tui}")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
@@ -31,12 +33,23 @@ func run(args []string, out, errOut io.Writer) int {
 		}
 		return 2
 	}
+	if *path == "" && pathErr != nil {
+		fmt.Fprintf(errOut, "nashkan: find the default rules file: %v (use -rules to select one)\n", pathErr)
+		return 1
+	}
 	if flags.NArg() == 0 || *path == "" {
 		flags.Usage()
 		return 2
 	}
 
-	store := domainrules.Store{Path: *path}
+	store := domainrules.Store{Path: *path, CreateDir: *path == defaultPath}
+	notice := ""
+	if store.CreateDir {
+		notice = unusedRulesNotice(defaultPath)
+	}
+	if notice != "" {
+		fmt.Fprintf(errOut, "%s\nRules are now saved in %s.\n", notice, defaultPath)
+	}
 	command := flags.Arg(0)
 	var err error
 	switch domainrules.Operation(command) {
@@ -51,7 +64,7 @@ func run(args []string, out, errOut io.Writer) int {
 			flags.Usage()
 			return 2
 		}
-		err = runTUI(store)
+		err = runTUI(store, notice)
 	case domainrules.Add, domainrules.Remove, domainrules.Enable, domainrules.Disable:
 		if flags.NArg() != 2 {
 			flags.Usage()
@@ -78,6 +91,27 @@ func run(args []string, out, errOut io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// defaultRulesPath is the same file for every working directory.
+func defaultRulesPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "Nashkan", "rules.json"), nil
+}
+
+// unusedRulesNotice points out a rules.json in the current directory, which was
+// the default before rules moved to one file per user. It stops once that file exists.
+func unusedRulesNotice(defaultPath string) string {
+	if _, err := os.Lstat(defaultPath); err == nil {
+		return ""
+	}
+	if _, err := os.Lstat("rules.json"); err != nil {
+		return ""
+	}
+	return "rules.json in this folder is not used. To use it, run: nashkan -rules rules.json"
 }
 
 func list(store domainrules.Store, out io.Writer) error {

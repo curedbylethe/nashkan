@@ -30,7 +30,7 @@ func TestTUIAndCLIUseTheSameSavedRules(t *testing.T) {
 		screen := tcell.NewSimulationScreen("")
 		app := tview.NewApplication().SetScreen(screen)
 		screen.SetSize(width, height)
-		configureRulesUI(app, store)
+		configureRulesUI(app, store, "")
 		drawn := make(chan string, 64)
 		app.SetAfterDrawFunc(func(screen tcell.Screen) {
 			var frame strings.Builder

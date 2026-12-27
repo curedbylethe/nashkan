@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -21,13 +22,13 @@ type rulesUI struct {
 	removal string
 }
 
-func runTUI(store domainrules.Store) error {
+func runTUI(store domainrules.Store, notice string) error {
 	app := tview.NewApplication().EnablePaste(true)
-	configureRulesUI(app, store)
+	configureRulesUI(app, store, notice)
 	return app.Run()
 }
 
-func configureRulesUI(app *tview.Application, store domainrules.Store) {
+func configureRulesUI(app *tview.Application, store domainrules.Store, notice string) {
 	ui := &rulesUI{
 		app:    app,
 		store:  store,
@@ -52,7 +53,7 @@ func configureRulesUI(app *tview.Application, store domainrules.Store) {
 	if err := ui.refresh(""); err != nil {
 		ui.status.SetText(err.Error())
 	} else if len(ui.entries) == 0 {
-		ui.status.SetText("No domains saved. Press a to add one.")
+		ui.status.SetText(strings.TrimSpace("No domains saved. Press a to add one.\n" + notice))
 	}
 	app.SetRoot(ui.layout, true).SetFocus(ui.list)
 }
