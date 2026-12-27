@@ -58,18 +58,18 @@ domain, press `r` and confirm with `y`. Press `f` to read changes saved by
 another process and `q` to quit.
 
 While the background service or `nashkan serve` is running, saved changes load
-live without restarting the proxy. Each connection uses one complete rule snapshot, and the CLI and
-interface compare the loaded content digest against your save. Disabling or
-removing a domain closes its open selected tunnels; enabling a domain closes
-its open ordinary tunnels. In-setup tunnels whose route changes are canceled.
+live without restarting the proxy. Each connection uses one complete rule
+snapshot, and the CLI and interface compare the loaded digest against your
+save. When a rule edit changes a tunnel's route, the proxy closes that tunnel
+and cancels any in-progress connection setup for it.
 If the rules file is missing, unreadable, or invalid, the proxy keeps the last
 good snapshot and reports the error.
 
 Nashkan reports what the proxy has loaded. Browser adoption can take longer.
-With system browser routing, open a new Safari window after enabling a site.
-For [cmux](#use-a-dedicated-cmux-browser-profile), open a fresh tab.
-For [browsers using the inline PAC](#use-a-browser-that-accepts-a-pac-url), restart the proxy and
-relaunch with the new PAC URL after enabling a site.
+With system browser routing, open a new Safari window after an edit changes
+a site's route. For [cmux](#use-a-dedicated-cmux-browser-profile), open a fresh
+tab. For [browsers using the inline PAC](#use-a-browser-that-accepts-a-pac-url),
+restart the proxy and relaunch with the new PAC URL.
 
 ### Know what a rule covers
 
@@ -84,7 +84,11 @@ example, `github.io` covers the pages of all GitHub users, and adding
 `www.gov.uk` saves `gov.uk`, which covers all sites below `gov.uk`.
 
 The most specific rule decides. To keep a subdomain and the names below it on
-the ordinary route, save it as its own rule and disable it.
+the ordinary route, save it as its own rule and disable it. Removing a rule
+lets the nearest parent rule decide. Removing an enabled child rule can leave
+the site on the physical route, and removing a disabled child rule can put it
+back on the physical route. Keep the child rule disabled to use the ordinary
+route.
 
 ```sh
 nashkan add api.example.com
@@ -312,8 +316,8 @@ point it at a running proxy or clear the profile's proxy.
 While `nashkan serve` runs, edits saved with the CLI, the interface, or
 another process reload automatically. You do not need to restart the proxy or
 update the profile URL. Open a fresh tab in the same profile to avoid cached
-responses. If a domain is disabled or removed, the proxy closes its open
-selected tunnels and sends later arrivals for that host over the ordinary route.
+responses. The proxy closes open tunnels whose route changes and applies the
+loaded rules to new tunnels.
 Clear the dedicated profile setting with
 `cmux browser profile proxy clear --profile 'Nashkan'` when finished.
 
@@ -328,13 +332,13 @@ The PAC runs without a DNS lookup. The inline URL keeps the script available
 even when the proxy stops.
 
 The inline `pac=` URL is printed once at startup and does not change when rules
-reload. To route a newly enabled domain in an inline PAC browser, restart
-`nashkan serve` and relaunch the isolated browser instance with the new printed
-URL. Chromium can retain a successful PAC and reuse open sockets. Navigation and
-tab reload alone do not install a new inline script. For a disabled or removed
-domain, the running proxy closes its open selected tunnels and serves late
-requests over the ordinary route. The installed cmux profile command configures
-a fixed proxy, so use the dedicated-profile procedure above for cmux.
+reload. After an edit changes a site's route, restart `nashkan serve` and
+relaunch the isolated browser instance with the new printed URL. Chromium can
+retain a successful PAC and reuse open sockets. Navigation and tab reload
+alone do not install a new inline script. Until you relaunch, the proxy applies
+its loaded rules to the requests it still receives. The installed cmux profile
+command configures a fixed proxy, so use the dedicated-profile procedure above
+for cmux.
 
 ### Verify with the VPN active
 

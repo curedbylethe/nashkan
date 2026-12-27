@@ -331,6 +331,28 @@ func TestLiveProxySyncAndStatus(t *testing.T) {
 		t.Fatalf("unexpected disable confirmation: %q", info)
 	}
 
+	for _, state := range []string{"enable", "disable"} {
+		t.Run("remove "+state+"d child", func(t *testing.T) {
+			cli(0, "add", "example.com")
+			cli(0, "add", "api.example.com")
+			cli(0, state, "api.example.com")
+			_, info := cli(0, "remove", "api.example.com")
+			for _, want := range []string{"Parent rules can still apply", "new window in Safari", "inline PAC"} {
+				if !strings.Contains(info, want) {
+					t.Errorf("removal confirmation missing %q: %q", want, info)
+				}
+			}
+			if strings.Contains(info, "closed open selected tunnels") {
+				t.Errorf("removal claimed tunnel closure: %q", info)
+			}
+			out, _ := cli(0, "list")
+			if !strings.Contains(out, "example.com\tenabled\n") || strings.Contains(out, "api.example.com") {
+				t.Errorf("unexpected rules after removal: %q", out)
+			}
+			cli(0, "remove", "example.com")
+		})
+	}
+
 	// Newer snapshot mismatch.
 	setState(proxy.Status{RulesDigest: "different-digest", RuleCount: 2, EnabledCount: 1}, http.StatusOK)
 	_, info = cli(0, "enable", "alpha.example")

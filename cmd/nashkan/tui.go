@@ -200,7 +200,7 @@ func syncProxyTUIMessage(rulesPath string, operation domainrules.Operation, dige
 	if st.RulesDigest != digest {
 		return "Proxy loaded newer rules from another change. Press f to refresh."
 	}
-	if operation == domainrules.Disable || operation == domainrules.Remove {
+	if operation == domainrules.Disable {
 		return "Proxy loaded rules. New tab if cached."
 	}
 	switch st.State {
