@@ -39,3 +39,97 @@ Exit status 0 means both requests succeeded in each tested family. Status 1
 means a request failed, and status 2 indicates invalid arguments. The
 comparison output carries the egress observations. An unsuccessful request
 or a successful interface bind alone cannot establish the egress path.
+
+## Split browser HTTPS by hostname
+
+Build the macOS proxy with Go 1.24 or later. It uses the Go standard library.
+
+```sh
+go build -o /tmp/nashkan-browser-proxy ./cmd/browser-proxy
+```
+
+Save an object in `rules.json` with hostnames as keys and booleans as values.
+
+```json
+{
+  "example.com": true,
+  "www.example.com": true,
+  "other.example.com": false
+}
+```
+
+Rules match exact names. Enable a redirect target or subdomain explicitly if
+it also needs the physical route. Unlisted and disabled hosts, including
+third-party dependencies, follow the ordinary upstream route. Use Punycode
+for internationalized names.
+
+With the VPN connected, choose the physical interface and its DNS resolver.
+On DHCP Wi-Fi, `ipconfig getoption en0 domain_name_server` can show the resolver
+advertised for `en0`. Use a reachable resolver from that network. Add the
+interface zone to a link-local IPv6 resolver address.
+
+```sh
+/tmp/nashkan-browser-proxy -rules rules.json -interface en0 -resolver "$physical_dns"
+```
+
+Keep the process running. It prints a loopback `proxy=` URL and an inline
+`pac=` URL from the same rule snapshot. Selected DNS and HTTPS sockets use
+the configured interface. The browser verifies the origin's TLS certificate
+through the CONNECT tunnel. The proxy supports DNS hostnames and HTTPS on
+port 443.
+
+### Use a dedicated cmux browser profile
+
+Use cmux NEXT with the CEF engine and the `browser profile proxy` commands.
+
+```sh
+cmux browser profile create --name 'Nashkan'
+cmux browser profile proxy set --profile 'Nashkan' --url "$proxy_url"
+cmux browser profile open "$https_url" --profile 'Nashkan' --engine cef
+```
+
+Set `proxy_url` to the URL printed after `proxy=`. The fixed proxy handles
+HTTPS for this profile. Nashkan chooses the upstream path for every new tunnel.
+An unavailable selected path causes a tunnel error with the reason in the
+proxy log. If the proxy stops, new tunnels in this profile fail until you
+point it at a running proxy or clear the profile's proxy.
+
+To add, enable, disable, or remove a rule, edit `rules.json`, stop the proxy,
+and start it again. Set the profile proxy to the newly printed URL. Close the
+test tabs and open fresh tabs in the same profile to exercise new connections.
+A tab reload can reuse a connection or a cached response. Clear the dedicated
+profile setting with `cmux browser profile proxy clear --profile 'Nashkan'` when
+finished.
+
+### Use a browser that accepts a PAC URL
+
+Set the isolated browser profile's PAC URL to the value printed after
+`pac=`. For example, Chromium accepts `--proxy-pac-url="$pac_url"` when
+starting a separate browser instance with its own `--user-data-dir`.
+The script selects one loopback proxy for each enabled hostname and sends
+unselected requests via `DIRECT`, which uses the normal system route.
+The PAC runs without a DNS lookup. The inline URL keeps the script available
+even when the proxy stops.
+
+Apply each edit by restarting the proxy and fully relaunching the isolated
+browser instance with the new URL. Chromium can retain a successful PAC and
+reuse open sockets. Navigation and tab reload alone do not install a new
+inline script. The installed cmux profile command configures a fixed proxy,
+so use the dedicated-profile procedure above for cmux.
+
+### Verify with the VPN active
+
+Open an approved domestic site and a separate approved HTTPS source-address
+reflector. Compare the reflector's result with its ordinary probe result.
+Match the domestic host's selected TCP socket and the DNS socket's local
+address to the physical interface. Use the site request log to identify any
+redirect, required subdomain, or third-party host that took the ordinary
+route. DNS logging covers lookups performed by Nashkan and does not establish
+whether the browser makes independent lookups.
+
+Open fresh test tabs after each rule edit. Check that the selected host
+changes upstream route as intended. Stop the proxy and try a fresh selected
+navigation. To exercise a scoped-path failure, use a test resolver that
+cannot answer on the chosen interface and check the tunnel error and proxy
+log. Keep VPN policy in force and keep raw addresses and profile details in
+local logs.
