@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"sync"
 	"syscall"
 	"time"
@@ -31,7 +30,6 @@ type liveServer struct {
 	server      *http.Server
 	controlLn   net.Listener
 	controlSrv  *http.Server
-	sockPath    string
 	watchCancel context.CancelFunc
 	watchDone   <-chan struct{}
 	serveErr    chan error
@@ -60,7 +58,6 @@ func startServer(ctx context.Context, cfg serverConfig) (*liveServer, error) {
 	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", cfg.port))
 	if err != nil {
 		_ = controlLn.Close()
-		_ = os.Remove(sockPath)
 		return nil, err
 	}
 
@@ -73,7 +70,6 @@ func startServer(ctx context.Context, cfg serverConfig) (*liveServer, error) {
 		watchCancel()
 		_ = listener.Close()
 		_ = controlLn.Close()
-		_ = os.Remove(sockPath)
 		return nil, err
 	}
 	// Close any edit window between the initial Read and watcher registration.
@@ -96,7 +92,6 @@ func startServer(ctx context.Context, cfg serverConfig) (*liveServer, error) {
 		server:      server,
 		controlLn:   controlLn,
 		controlSrv:  controlSrv,
-		sockPath:    sockPath,
 		watchCancel: watchCancel,
 		watchDone:   watchDone,
 		serveErr:    make(chan error, 1),
@@ -137,7 +132,6 @@ func (ls *liveServer) Close() error {
 		ls.proxy.closeAllTunnels()
 		_ = ls.server.Close()
 		_ = ls.controlSrv.Close()
-		_ = os.Remove(ls.sockPath)
 		ls.wg.Wait()
 	})
 	return nil

@@ -205,6 +205,13 @@ func TestResolvePathAnchorsRelativePaths(t *testing.T) {
 	if !filepath.IsAbs(relA) || relA != absA {
 		t.Fatalf("dirA relative = %q, absolute = %q", relA, absA)
 	}
+	target := filepath.Join(dirB, "nested")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, "linked"); err != nil {
+		t.Fatal(err)
+	}
 
 	t.Chdir(dirB)
 	relB, err := ResolvePath("rules.json")
@@ -214,6 +221,12 @@ func TestResolvePathAnchorsRelativePaths(t *testing.T) {
 	if relA == relB {
 		t.Fatalf("different directories resolved to same path %q", relA)
 	}
+	t.Chdir(dirA)
+	linked, err := ResolvePath("linked/../rules.json")
+	if err != nil || linked != relB {
+		t.Fatalf("relative symlink before parent resolved to %q, want %q (err=%v)", linked, relB, err)
+	}
+	t.Chdir(dirB)
 
 	// Non-existent relative leaf resolves against cwd, not a bare filename.
 	missingRel, err := ResolvePath("new-rules.json")

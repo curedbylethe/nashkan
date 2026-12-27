@@ -43,16 +43,9 @@ func ensurePrivateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("create control directory: %w", err)
 	}
-	info, err := os.Lstat(dir)
+	info, err := inspectControlDir(dir)
 	if err != nil {
-		return fmt.Errorf("inspect control directory: %w", err)
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("control directory %q must be a real directory", dir)
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(stat.Uid) != os.Getuid() {
-		return fmt.Errorf("control directory %q is not owned by the current user", dir)
+		return err
 	}
 	if info.Mode().Perm() != 0700 {
 		if err := os.Chmod(dir, 0700); err != nil {
@@ -62,10 +55,41 @@ func ensurePrivateDir(dir string) error {
 	return nil
 }
 
+func inspectControlDir(dir string) (os.FileInfo, error) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("inspect control directory: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("control directory %q must be a real directory", dir)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(stat.Uid) != os.Getuid() {
+		return nil, fmt.Errorf("control directory %q is not owned by the current user", dir)
+	}
+	return info, nil
+}
+
 func listenControl(sockPath string) (net.Listener, error) {
 	if err := ensurePrivateDir(filepath.Dir(sockPath)); err != nil {
 		return nil, err
 	}
+	// Keep the lock file so concurrent starts always lock the same inode.
+	lock, err := os.OpenFile(sockPath+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("open control socket lock: %w", err)
+	}
+	defer lock.Close()
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock control socket: %w", err)
+	}
+
 	info, err := os.Lstat(sockPath)
 	if err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
@@ -76,7 +100,10 @@ func listenControl(sockPath string) (net.Listener, error) {
 			_ = conn.Close()
 			return nil, errors.New("another nashkan proxy is already running for this rules file")
 		}
-		if err := os.Remove(sockPath); err != nil {
+		if !errors.Is(dialErr, syscall.ECONNREFUSED) && !errors.Is(dialErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("check existing control socket: %w", dialErr)
+		}
+		if err := os.Remove(sockPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("remove stale control socket: %w", err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -89,7 +116,6 @@ func listenControl(sockPath string) (net.Listener, error) {
 	}
 	if err := os.Chmod(sockPath, 0600); err != nil {
 		_ = listener.Close()
-		_ = os.Remove(sockPath)
 		return nil, fmt.Errorf("secure control socket: %w", err)
 	}
 	return listener, nil
@@ -132,6 +158,17 @@ func doControl(ctx context.Context, rulesPath, method, path string) (Status, err
 			return Status{}, ErrProxyNotRunning
 		}
 		return Status{}, err
+	}
+	dir := filepath.Dir(sockPath)
+	info, err := inspectControlDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return Status{}, ErrProxyNotRunning
+	}
+	if err != nil {
+		return Status{}, err
+	}
+	if info.Mode().Perm() != 0700 {
+		return Status{}, fmt.Errorf("control directory %q must have mode 0700", dir)
 	}
 	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
 	transport := &http.Transport{

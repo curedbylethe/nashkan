@@ -136,24 +136,16 @@ func startRulesWatcher(ctx context.Context, path string, onChange func()) (<-cha
 			}
 
 			curFP := statFingerprint(path)
-			if triggered {
-				onChange()
-				if curFP.exists != lastFP.exists || curFP.dev != lastFP.dev || curFP.ino != lastFP.ino || fileFD < 0 {
-					fileFD, lastFP = watchFile(kq, path, fileFD)
-					if afterFP := statFingerprint(path); afterFP != lastFP {
-						lastFP = afterFP
-						onChange()
-					}
-				} else {
-					lastFP = curFP
-				}
+			if !triggered && curFP == lastFP {
 				continue
 			}
-
-			if curFP != lastFP || (fileFD < 0 && curFP.exists) {
+			if curFP.exists != lastFP.exists || curFP.dev != lastFP.dev || curFP.ino != lastFP.ino || (fileFD < 0 && curFP != lastFP) {
+				// Keep the watched inode's fingerprint so a racing replacement is detected again.
 				fileFD, lastFP = watchFile(kq, path, fileFD)
-				onChange()
+			} else {
+				lastFP = curFP
 			}
+			onChange()
 		}
 	}()
 
