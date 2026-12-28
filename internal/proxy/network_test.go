@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -107,5 +108,57 @@ func TestDiscoveryStartsAndStops(t *testing.T) {
 	case <-stopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not stop")
+	}
+}
+
+func TestAgentPortRetry(t *testing.T) {
+	rules := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rules, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, release := range []bool{true, false} {
+		old, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := uint16(old.Addr().(*net.TCPAddr).Port)
+		held, err := old.(*net.TCPListener).File()
+		old.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer held.Close()
+		cfg := serverConfig{rulesPath: rules, port: port}
+		if ls, err := startServer(t.Context(), cfg); err == nil {
+			ls.Close()
+			t.Fatal("foreground server changed ports")
+		}
+		cfg.agent = true
+		if release {
+			time.AfterFunc(60*time.Millisecond, func() { held.Close() })
+		}
+		start := time.Now()
+		ls, err := startServer(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		elapsed := time.Since(start)
+		st := ls.Status()
+		ls.Close()
+		t.Logf("released=%t changed=%t startup=%v", release, st.PortChanged, elapsed)
+		if (st.Address == old.Addr().String()) != release || st.PortChanged == release {
+			t.Fatalf("release=%t status=%+v", release, st)
+		}
+		if !release && (elapsed < 250*time.Millisecond || elapsed > time.Second) {
+			t.Fatalf("retry took %v", elapsed)
+		}
+		if release {
+			if c, err := net.DialTimeout("tcp4", st.Address, time.Second); err == nil {
+				c.Close()
+				t.Fatal("listener survived shutdown")
+			} else if !errors.Is(err, syscall.ECONNREFUSED) {
+				t.Fatal(err)
+			}
+		}
 	}
 }

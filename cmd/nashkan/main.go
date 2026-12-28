@@ -293,6 +293,11 @@ func printStatus(store domainrules.Store, out io.Writer) error {
 	); err != nil {
 		return err
 	}
+	if st.Address != "" {
+		if _, err := fmt.Fprintf(out, "address=%s\nport_changed=%t\n", st.Address, st.PortChanged); err != nil {
+			return err
+		}
+	}
 	if st.Network != "" {
 		if _, err := fmt.Fprintf(out, "network=%s\n", st.Network); err != nil {
 			return err

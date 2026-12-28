@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/curedbylethe/nashkan/internal/domainrules"
 	"github.com/curedbylethe/nashkan/internal/proxy"
 )
 
@@ -254,7 +255,7 @@ func TestDeleteRulesKeepsOtherFiles(t *testing.T) {
 			}
 		}
 	}
-	write("rules.json", ".rules.json.lock", "notes.txt")
+	write("rules.json", ".rules.json.lock", "proxy-port", "notes.txt")
 	if err := deleteRulesFile(rules); err != nil {
 		t.Fatal(err)
 	}
@@ -364,4 +365,57 @@ func TestServiceCommandsAndStates(t *testing.T) {
 	setState(proxy.Status{State: proxy.StateSetup, StateReason: "no helper"}, http.StatusOK)
 	cli(0, "", "Setup needed: no helper", "add", "d.example")
 	cli(0, "state=Setup needed\nstate_reason=no helper\n", "", "status")
+}
+
+func TestAgentPortFile(t *testing.T) {
+	rules := filepath.Join(t.TempDir(), "rules.json")
+	path := portPath(rules)
+	if err := os.WriteFile(rules, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if readPort(path) != 0 {
+		t.Fatal("missing hint")
+	}
+	for _, bad := range []string{"", "nashkan-port=", "broken", "0", "80", "-1", "65536", "1234x", "12345\nextra"} {
+		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if readPort(path) != 0 {
+			t.Fatalf("accepted %q", bad)
+		}
+		savePort(rules, 1234)
+		if got := readPort(path); got != 1234 {
+			t.Errorf("after replacing %q, got port %d", bad, got)
+		}
+	}
+	savePort(rules, 65535)
+	if got := readPort(path); got != 65535 {
+		t.Fatalf("saved %d", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	savePort(rules, 1234)
+	if readPort(path) != 0 {
+		t.Fatal("directory hint")
+	}
+}
+
+func TestAgentReadOnlyFolder(t *testing.T) {
+	dir := t.TempDir()
+	rules := filepath.Join(dir, "rules.json")
+	if err := os.WriteFile(rules, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0700)
+	if err := (domainrules.Store{Path: rules, CreateDir: true}).Create(); err != nil {
+		t.Fatal(err)
+	}
+	savePort(rules, 52345)
 }

@@ -58,8 +58,16 @@ Nashkan exits with 125 for incorrect usage or a failed startup check, 126
 if it cannot execute the command and 127 if it cannot find it. Once
 started, the command supplies its own exit status.
 
-If the proxy stops, new proxied HTTPS connections fail. If it restarts
-on another port, start your command again.
+Your command keeps the proxy address it received at startup. The background
+agent tries to reuse its port after a restart. If it succeeds, retry failed
+requests. If the address changes, restart the command with `nashkan run`.
+A running command cannot discover the new address. Check `address` and
+`port_changed` in [service status](service.md).
+
+While the port is free, new connections fail immediately. If another program
+takes it, that program can see the destination hostname and refuse or drop
+connections. Your command cannot tell whether the proxy is Nashkan. Keep
+certificate checks on so the other program cannot read the HTTPS content.
 
 ## Coding agents
 

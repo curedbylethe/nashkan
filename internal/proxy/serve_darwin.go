@@ -42,6 +42,32 @@ type liveServer struct {
 	closeOnce   sync.Once
 }
 
+// The helper can still hold the previous listener while withdrawing the PAC.
+func listenProxy(ctx context.Context, cfg serverConfig) (net.Listener, error) {
+	listen := func(port uint16) (net.Listener, error) {
+		return net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	}
+	if !cfg.agent || cfg.port == 0 {
+		return listen(cfg.port)
+	}
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for {
+		ln, err := listen(cfg.port)
+		if err == nil {
+			return ln, nil
+		}
+		remaining := time.Until(deadline)
+		if !errors.Is(err, syscall.EADDRINUSE) || remaining <= 0 {
+			return listen(0)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(min(20*time.Millisecond, remaining)):
+		}
+	}
+}
+
 func startServer(ctx context.Context, cfg serverConfig) (*liveServer, error) {
 	resolvedPath, err := domainrules.ResolvePath(cfg.rulesPath)
 	if err != nil {
@@ -59,7 +85,7 @@ func startServer(ctx context.Context, cfg serverConfig) (*liveServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", cfg.port))
+	listener, err := listenProxy(ctx, cfg)
 	if err != nil {
 		_ = controlLn.Close()
 		return nil, err
@@ -69,6 +95,7 @@ func startServer(ctx context.Context, cfg serverConfig) (*liveServer, error) {
 	p.address = listener.Addr().String()
 	// Control starts before the first lease reply. Only foreground servers have an empty state.
 	if cfg.agent {
+		p.portChanged = cfg.port != 0 && int(cfg.port) != listener.Addr().(*net.TCPAddr).Port
 		p.state, p.stateReason = StateSetup, "waiting for the Nashkan helper"
 	}
 	watchCtx, watchCancel := context.WithCancel(ctx)

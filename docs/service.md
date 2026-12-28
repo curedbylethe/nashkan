@@ -35,8 +35,10 @@ one is gone. It also pauses while another user is active on the Mac.
 
 A site can see the VPN address while Nashkan is stopped or paused, during a
 PAC failure, on Firefox's first request after enabling the site, or in a page
-that was already open. Open a new Safari window after enabling a site. HTTP
-pages use the ordinary route.
+that was already open. After a brief outage, an open Safari page can stay
+on the ordinary route even after Nashkan resumes routing. Try a new Safari
+window after an outage or after enabling a site. HTTP pages use the ordinary
+route.
 
 ## Check the service
 
@@ -48,6 +50,19 @@ pages use the ordinary route.
 | `Applied to macOS` | Nashkan has loaded your saved rules and published the proxy setting to macOS. |
 | `Saved` | Your rules are saved, but macOS does not use them now. |
 | `Setup needed` | A part is missing or has another version. Run `nashkan setup`. |
+
+The `address` field shows the current loopback proxy address. The agent
+saves its port in `proxy-port` beside the default rules. Reuse is best
+effort. If the helper still holds the port, the agent retries for up to
+250 ms before asking macOS for a free port. When routing resumes, the
+helper publishes a fresh PAC URL after the PAC server answers.
+
+`port_changed=true` means the last start could not keep the saved port.
+A missing or invalid file leaves nothing to compare, so `false` does
+not guarantee the same address. The agent replaces a damaged file on
+the next successful save. Restart [running commands](run.md) if
+the address changed. Another program on the old port can see destination
+hostnames and block requests. Certificate checks protect the HTTPS content.
 
 If the agent or the helper stops, macOS removes the proxy setting and sites
 use the ordinary route. macOS can wait up to 10 seconds before it starts a
@@ -91,8 +106,9 @@ nashkan uninstall
 ```
 
 This removes the agent, the helper and the proxy setting, and keeps your
-rules. Add `-delete-rules` to delete them too. If you have already removed the
-program, use the helper's copy.
+rules and saved port. Add `-delete-rules` to delete both. If you have already
+removed the program, use the helper's copy. Older helpers leave the saved
+port in place even with `-delete-rules`.
 
 ```sh
 /Library/PrivilegedHelperTools/com.github.curedbylethe.nashkan.helper uninstall

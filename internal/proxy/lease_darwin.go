@@ -297,12 +297,16 @@ func probe(address string) error {
 
 // ServeAgent runs the proxy on a free port and asks the helper at socket to
 // route the enabled hosts to it, until ctx ends or the proxy fails.
-func ServeAgent(ctx context.Context, rulesPath, socket string) error {
-	ls, err := startConfiguredServer(ctx, serverConfig{rulesPath: rulesPath, agent: true}, "", "")
+func ServeAgent(ctx context.Context, rulesPath, socket string, previous uint16, save func(uint16)) error {
+	ls, err := startConfiguredServer(ctx, serverConfig{rulesPath: rulesPath, agent: true, port: previous}, "", "")
 	if err != nil {
 		return err
 	}
 	defer ls.Close()
+	port := uint16(ls.listener.Addr().(*net.TCPAddr).Port)
+	if port != previous {
+		save(port)
+	}
 	return ls.holdLease(ctx, socket)
 }
 
