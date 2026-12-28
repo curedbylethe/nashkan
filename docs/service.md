@@ -10,9 +10,12 @@ nashkan setup
 ```
 
 Safari, Chrome and Firefox then use your physical network for enabled sites
-on HTTPS ports 443 and 8443.
-On other HTTPS ports, enabled sites fail with a proxy error. Nashkan
-does not retry over the VPN.
+on HTTPS ports 443 and 8443. On other HTTPS ports, enabled sites
+fail to load. Nashkan does not retry over the VPN.
+
+On port 9443, Chrome showed `ERR_TUNNEL_CONNECTION_FAILED` and Firefox
+showed “Server Not Found”. If the site works on 443, check the port
+before troubleshooting DNS.
 
 The service runs independently of the terminal in your login session. It
 [finds the physical network](network.md) under the VPN and always uses the
