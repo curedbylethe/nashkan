@@ -81,6 +81,7 @@ func TestRun(t *testing.T) {
 	set(proxy.Status{Address: addr, State: proxy.StateApplied}, 200)
 	check(0, "alive\n", "", "nohup", os.Args[0], "-rules", path, "run", "sh", "-c", `kill -HUP $$; echo alive`)
 	check(0, "300\n", "", "sh", "-c", `ulimit -Sn 300 && exec "$@"`, "sh", os.Args[0], "-rules", path, "run", "sh", "-c", "ulimit -Sn")
+	check(125, "", "Usage", "--", "")
 	check(127, "", "missing-command", "missing-command")
 	check(127, "", "missing", filepath.Join(dir, "missing"))
 	check(126, "", "rules.json", path)

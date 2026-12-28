@@ -33,7 +33,7 @@ func runThroughProxy(path string, args []string, errOut io.Writer) int {
 		}
 		return 125
 	}
-	if flags.NArg() == 0 || path == "" {
+	if flags.Arg(0) == "" || path == "" {
 		flags.Usage()
 		return 125
 	}
