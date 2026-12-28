@@ -93,6 +93,11 @@ func TestRun(t *testing.T) {
 		check(125, "", "env -u "+name+" nashkan run", "echo", "started")
 		t.Setenv(name, url)
 	}
+	t.Setenv("HTTPS_PROXY", "http://old.invalid")
+	t.Setenv("https_proxy", "http://old.invalid")
+	check(125, "", "env -u HTTPS_PROXY -u https_proxy nashkan run", "echo", "started")
+	t.Setenv("HTTPS_PROXY", url)
+	t.Setenv("https_proxy", url)
 	t.Setenv("NO_PROXY", "a.test, b.test c.test")
 	t.Setenv("no_proxy", "c.test\td.test")
 	t.Setenv("HTTP_PROXY", "keep")

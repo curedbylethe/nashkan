@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -103,7 +104,7 @@ func checkRunStatus(st proxy.Status, ignore bool) error {
 }
 
 func runEnvironment(env []string, url string) ([]string, error) {
-	var out, bypass []string
+	var out, bypass, conflicts []string
 	seen := make(map[string]bool)
 	add := func(host string) {
 		if !seen[host] {
@@ -116,7 +117,7 @@ func runEnvironment(env []string, url string) ([]string, error) {
 		switch key {
 		case "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy":
 			if value != "" && value != url {
-				return nil, fmt.Errorf("%s selects another proxy; try env -u %s nashkan run ...", key, key)
+				conflicts = append(conflicts, key)
 			}
 			if key == "ALL_PROXY" || key == "all_proxy" {
 				out = append(out, entry)
@@ -132,6 +133,10 @@ func runEnvironment(env []string, url string) ([]string, error) {
 		default:
 			out = append(out, entry)
 		}
+	}
+	if len(conflicts) > 0 {
+		slices.Sort(conflicts)
+		return nil, fmt.Errorf("conflicting proxy settings; try env -u %s nashkan run ...", strings.Join(conflicts, " -u "))
 	}
 	add("localhost")
 	add("127.0.0.1")
