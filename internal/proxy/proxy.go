@@ -91,7 +91,7 @@ func (up upstream) connect(ctx context.Context, host string) (net.Conn, error) {
 	lastErr := fmt.Errorf("DNS returned no public destination addresses")
 	for _, ip := range addresses {
 		ip = ip.Unmap()
-		if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		if !publicDestination(ip) {
 			continue
 		}
 		conn, err := up.dial(ctx, "tcp", netip.AddrPortFrom(ip, 443).String())
