@@ -101,19 +101,19 @@ func TestLiveReloadExternalEditsAndMeasuredClose(t *testing.T) {
 	dials := make(chan string, 32)
 	recordDial := func(addr string) { dials <- addr }
 	ls := startTestLiveServer(t, rulesPath,
-		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), recordDial),
-		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), recordDial),
+		staticUpstream("selected", "11.0.0.1", origin.Addr().String(), recordDial),
+		staticUpstream("ordinary", "11.0.0.2", origin.Addr().String(), recordDial),
 	)
 
 	// Hold one selected tunnel on site.test and one on keep.test.
 	siteConn, siteReader, resp := openConnect(t, ls.Addr(), "site.test", "")
 	defer siteConn.Close()
-	if resp.StatusCode != 200 || <-dials != "192.0.2.1:443" {
+	if resp.StatusCode != 200 || <-dials != "11.0.0.1:443" {
 		t.Fatalf("site.test initial route failed: status=%d", resp.StatusCode)
 	}
 	keepConn, keepReader, resp := openConnect(t, ls.Addr(), "keep.test", "")
 	defer keepConn.Close()
-	if resp.StatusCode != 200 || <-dials != "192.0.2.1:443" {
+	if resp.StatusCode != 200 || <-dials != "11.0.0.1:443" {
 		t.Fatalf("keep.test initial route failed: status=%d", resp.StatusCode)
 	}
 
@@ -160,7 +160,7 @@ func TestLiveReloadExternalEditsAndMeasuredClose(t *testing.T) {
 	// New request for disabled site.test uses ordinary route and succeeds.
 	ordConn, ordReader, resp := openConnect(t, ls.Addr(), "site.test", "ok")
 	defer ordConn.Close()
-	if resp.StatusCode != 200 || <-dials != "192.0.2.2:443" {
+	if resp.StatusCode != 200 || <-dials != "11.0.0.2:443" {
 		t.Fatalf("disabled site.test did not take ordinary route: status=%d", resp.StatusCode)
 	}
 	reply := make([]byte, 2)
@@ -189,7 +189,7 @@ func TestLiveReloadExternalEditsAndMeasuredClose(t *testing.T) {
 	// Next request for site.test takes selected route again.
 	selConn, _, resp := openConnect(t, ls.Addr(), "site.test", "")
 	defer selConn.Close()
-	if resp.StatusCode != 200 || <-dials != "192.0.2.1:443" {
+	if resp.StatusCode != 200 || <-dials != "11.0.0.1:443" {
 		t.Fatalf("re-enabled site.test did not take selected route: status=%d", resp.StatusCode)
 	}
 
@@ -222,8 +222,8 @@ func TestLiveInvalidMissingAndUnreadableFiles(t *testing.T) {
 	}
 	dials := make(chan string, 8)
 	ls := startTestLiveServer(t, rulesPath,
-		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), func(a string) { dials <- a }),
-		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), func(a string) { dials <- a }),
+		staticUpstream("selected", "11.0.0.1", origin.Addr().String(), func(a string) { dials <- a }),
+		staticUpstream("ordinary", "11.0.0.2", origin.Addr().String(), func(a string) { dials <- a }),
 	)
 	origDigest := ls.Status().RulesDigest
 	var lastError string
@@ -244,7 +244,7 @@ func TestLiveInvalidMissingAndUnreadableFiles(t *testing.T) {
 		lastError = st.LastError
 		conn, _, resp := openConnect(t, ls.Addr(), "good.test", "")
 		_ = conn.Close()
-		if resp.StatusCode != 200 || <-dials != "192.0.2.1:443" {
+		if resp.StatusCode != 200 || <-dials != "11.0.0.1:443" {
 			t.Fatalf("%s: lost last good route (status=%d)", label, resp.StatusCode)
 		}
 	}
@@ -395,8 +395,8 @@ func TestLiveRestartStaleSocketAndDuplicateProxy(t *testing.T) {
 	if err := os.WriteFile(rulesPath, []byte(`{"first.test":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	sel := staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil)
-	ord := staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), nil)
+	sel := staticUpstream("selected", "11.0.0.1", origin.Addr().String(), nil)
+	ord := staticUpstream("ordinary", "11.0.0.2", origin.Addr().String(), nil)
 
 	ls1, err := startServer(context.Background(), serverConfig{rulesPath: rulesPath, selected: sel, ordinary: ord})
 	if err != nil {
@@ -502,8 +502,8 @@ func TestLiveMultiProcessRaceAndConvergence(t *testing.T) {
 		t.Fatal(err)
 	}
 	ls := startTestLiveServer(t, rulesPath,
-		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil),
-		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), nil),
+		staticUpstream("selected", "11.0.0.1", origin.Addr().String(), nil),
+		staticUpstream("ordinary", "11.0.0.2", origin.Addr().String(), nil),
 	)
 
 	var wg sync.WaitGroup
@@ -592,8 +592,8 @@ func TestLiveNoLeakedTunnelsOrGoroutines(t *testing.T) {
 		t.Fatal(err)
 	}
 	ls := startTestLiveServer(t, rulesPath,
-		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil),
-		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), nil),
+		staticUpstream("selected", "11.0.0.1", origin.Addr().String(), nil),
+		staticUpstream("ordinary", "11.0.0.2", origin.Addr().String(), nil),
 	)
 	time.Sleep(50 * time.Millisecond)
 	baseGoroutines := runtime.NumGoroutine()
@@ -685,8 +685,8 @@ func TestControlSocketPathStaysShortForDeepPaths(t *testing.T) {
 	}
 	origin := startEchoOrigin(t)
 	ls := startTestLiveServer(t, rulesPath,
-		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil),
-		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), nil),
+		staticUpstream("selected", "11.0.0.1", origin.Addr().String(), nil),
+		staticUpstream("ordinary", "11.0.0.2", origin.Addr().String(), nil),
 	)
 	if _, err := QueryStatus(context.Background(), rulesPath); err != nil {
 		t.Fatalf("QueryStatus on deep path failed: %v", err)
@@ -721,8 +721,8 @@ func TestControlSocketPathRelativeAndDifferentDirectories(t *testing.T) {
 
 	origin := startEchoOrigin(t)
 	startTestLiveServer(t, "rules.json",
-		staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil),
-		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), nil),
+		staticUpstream("selected", "11.0.0.1", origin.Addr().String(), nil),
+		staticUpstream("ordinary", "11.0.0.2", origin.Addr().String(), nil),
 	)
 	if _, err := QueryStatus(context.Background(), fileA); err != nil {
 		t.Fatalf("QueryStatus by absolute path missed proxy started with relative path: %v", err)
