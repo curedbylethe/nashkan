@@ -51,8 +51,8 @@ pages use the ordinary route.
 The `address` field shows the current loopback proxy address. The agent
 saves its port in `proxy-port` beside the default rules. Reuse is best
 effort. If the helper still holds the port, the agent retries for up to
-250 ms before asking macOS for a free port. Each start still publishes
-a fresh PAC URL after the PAC server answers.
+250 ms before asking macOS for a free port. When routing resumes, the
+helper publishes a fresh PAC URL after the PAC server answers.
 
 `port_changed=true` means the last start could not keep the saved port.
 A missing or invalid file leaves nothing to compare, so `false` does
@@ -102,8 +102,10 @@ nashkan uninstall
 ```
 
 This removes the agent, the helper and the proxy setting, and keeps your
-rules and saved port. Add `-delete-rules` to delete both. If you have already removed the
-program, use the helper's copy.
+rules and saved port. Add `-delete-rules` to delete both. Nashkan leaves
+unrecognized files alone, including a damaged `proxy-port`. If you have
+already removed the program, use the helper's copy. Older helpers leave
+the saved port in place even with `-delete-rules`.
 
 ```sh
 /Library/PrivilegedHelperTools/com.github.curedbylethe.nashkan.helper uninstall

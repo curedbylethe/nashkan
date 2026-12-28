@@ -48,6 +48,8 @@ func portPath(rules string) string {
 	return filepath.Join(filepath.Dir(rules), "proxy-port")
 }
 
+const portPrefix = "nashkan-port="
+
 func readPort(path string) uint16 {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -59,11 +61,11 @@ func readPort(path string) uint16 {
 		return 0
 	}
 	// Five digits and an optional newline, plus one byte to detect excess data.
-	data, err := io.ReadAll(io.LimitReader(f, 7))
-	if err != nil || len(data) > 6 {
+	data, err := io.ReadAll(io.LimitReader(f, int64(len(portPrefix)+7)))
+	if err != nil || len(data) > len(portPrefix)+6 || !strings.HasPrefix(string(data), portPrefix) {
 		return 0
 	}
-	port, err := strconv.ParseUint(strings.TrimSuffix(string(data), "\n"), 10, 16)
+	port, err := strconv.ParseUint(strings.TrimSuffix(string(data[len(portPrefix):]), "\n"), 10, 16)
 	if err != nil || port < 1024 {
 		return 0
 	}
@@ -72,13 +74,11 @@ func readPort(path string) uint16 {
 
 func savePort(rules string, port uint16) {
 	path := portPath(rules)
-	// A user may have linked rules.json to this name.
-	if hint, err := os.Stat(path); err == nil {
-		if target, err := os.Stat(rules); err != nil || os.SameFile(hint, target) {
-			return
-		}
+	// Do not replace an unrelated file that predates port reuse.
+	if _, err := os.Lstat(path); !os.IsNotExist(err) && readPort(path) == 0 {
+		return
 	}
-	_ = replaceFile(path, strings.NewReader(strconv.Itoa(int(port))+"\n"), 0600, nil)
+	_ = replaceFile(path, strings.NewReader(portPrefix+strconv.Itoa(int(port))+"\n"), 0600, nil)
 }
 
 // runAgent routes the default rules until its program is gone. It returns an

@@ -189,6 +189,10 @@ func (s Store) Update(operation Operation, input string) (UpdateResult, error) {
 
 // Create saves an empty rule set unless the file exists.
 func (s Store) Create() error {
+	// Existing rules can be served from a read-only directory.
+	if _, err := os.Stat(s.Path); err == nil {
+		return nil
+	}
 	if s.CreateDir {
 		if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
 			return fmt.Errorf("create rules directory: %w", err)

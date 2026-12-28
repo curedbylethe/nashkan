@@ -410,8 +410,13 @@ func deleteRulesFile(path string) error {
 		return err
 	}
 	dir, name := filepath.Split(target)
-	if err := removeFiles(target, filepath.Join(dir, "."+name+".lock"), path, portPath(path)); err != nil {
+	if err := removeFiles(target, filepath.Join(dir, "."+name+".lock"), path); err != nil {
 		return err
+	}
+	if hint := portPath(path); readPort(hint) != 0 {
+		if err := removeFiles(hint); err != nil {
+			return err
+		}
 	}
 	_ = syscall.Rmdir(filepath.Dir(path)) // keeps a link, and a folder that holds anything else
 	return nil
