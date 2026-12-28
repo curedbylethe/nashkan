@@ -88,6 +88,11 @@ func TestRun(t *testing.T) {
 	check(126, "", dir, dir)
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	check(126, "", "rules.json", "rules.json")
+	script := filepath.Join(dir, "plain.sh")
+	if err := os.WriteFile(script, []byte(`echo "$HTTPS_PROXY|$1|$2"; exit 23`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(23, url+"|a b|--\n", "", "plain.sh", "a b", "--")
 	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
 		t.Setenv(name, "http://other.invalid")
 		check(125, "", "env -u "+name+" nashkan run", "echo", "started")

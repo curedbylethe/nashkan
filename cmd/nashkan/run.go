@@ -72,7 +72,12 @@ func runThroughProxy(path string, args []string, errOut io.Writer) int {
 	if err != nil {
 		return fail(126, err)
 	}
-	return fail(126, fmt.Errorf("%s: %w", name, syscall.Exec(program, flags.Args(), env)))
+	err = syscall.Exec(program, flags.Args(), env)
+	if errors.Is(err, syscall.ENOEXEC) {
+		// Like execvp, let the shell read an executable script without a shebang.
+		err = syscall.Exec("/bin/sh", append([]string{"sh", "--", program}, flags.Args()[1:]...), env)
+	}
+	return fail(126, fmt.Errorf("%s: %w", name, err))
 }
 
 func checkRunStatus(st proxy.Status, ignore bool) error {
