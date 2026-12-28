@@ -20,10 +20,22 @@ certificate through the CONNECT tunnel. The proxy supports DNS hostnames
 with public addresses and HTTPS on ports 443 and 8443. On other HTTPS
 ports, enabled sites fail to load.
 
-For private HTTPS services in a fixed-proxy profile, add those hostnames to
-the profile's bypass list so the browser uses the normal system route.
 Plain HTTP sent to the fixed proxy returns an error. PAC clients send HTTP
 over the ordinary route.
+
+## Bypass the proxy for private and Tailscale names
+
+In a fixed-proxy profile, add each private or Tailscale hostname you use
+to the browser's proxy bypass list. Include both short names and full
+names if you use both, for example `nas` and `nas.example.ts.net`.
+The browser then resolves and connects to those names over the normal
+system route. Disabling a Nashkan rule alone still sends the request to
+the fixed proxy, which refuses [non-public destinations](rules.md#public-destinations)
+including Tailscale's shared IPv4 range (`100.64.0.0/10`) and private IPv6
+addresses.
+
+With a PAC, leave those names outside enabled rules or add disabled
+exceptions for them. The browser then connects directly.
 
 ## Use a dedicated cmux browser profile
 
