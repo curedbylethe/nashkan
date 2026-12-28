@@ -94,7 +94,7 @@ func TestDiscoveryStartsAndStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st := ls.Status(); st.State != StateSaved || st.Address != ls.Addr() {
+	if st := ls.Status(); st.State != StateSetup || st.Address != ls.Addr() {
 		t.Errorf("before lease: %+v", st)
 	}
 	// Either result is valid: it depends on the network of the machine.

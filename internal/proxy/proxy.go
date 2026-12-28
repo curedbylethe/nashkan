@@ -286,6 +286,10 @@ func (p *proxy) applyRules(rules map[string]bool) (changed bool, closed int, had
 		return false, 0, hadError, digest
 	}
 	p.snapshot = next
+	// The old lease decision only applies to the previous snapshot.
+	if p.state != "" {
+		p.awaitLease()
+	}
 	digest = next.digest
 	var toClose []*trackedTunnel
 	for host, byHost := range p.tunnels {
@@ -360,6 +364,11 @@ func (p *proxy) reload() (Status, error) {
 		log.Printf("rules reload recovered digest=%s", digest)
 	}
 	return p.status(), nil
+}
+
+// awaitLease marks the agent unready before startup or with mu held.
+func (p *proxy) awaitLease() {
+	p.state, p.stateReason = StateSetup, "waiting for the Nashkan helper"
 }
 
 func (p *proxy) setState(state, reason string) {
