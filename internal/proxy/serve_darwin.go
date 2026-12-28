@@ -19,6 +19,7 @@ import (
 )
 
 type serverConfig struct {
+	agent     bool
 	out       io.Writer
 	rulesPath string
 	port      uint16
@@ -65,6 +66,11 @@ func startServer(ctx context.Context, cfg serverConfig) (*liveServer, error) {
 	}
 
 	p := newProxy(resolvedPath, rules, cfg.selected, cfg.ordinary)
+	p.address = listener.Addr().String()
+	// Control starts before the first lease reply. Only foreground servers have an empty state.
+	if cfg.agent {
+		p.state, p.stateReason = StateSetup, "waiting for the Nashkan helper"
+	}
 	watchCtx, watchCancel := context.WithCancel(ctx)
 	watchDone, err := startRulesWatcher(watchCtx, resolvedPath, func() {
 		_, _ = p.reload()
@@ -152,7 +158,7 @@ func Serve(out io.Writer, rulesPath, interfaceName, resolverIP string, port uint
 
 // ServeContext runs Serve until ctx is canceled or either listener fails.
 func ServeContext(ctx context.Context, out io.Writer, rulesPath, interfaceName, resolverIP string, port uint16) error {
-	ls, err := startConfiguredServer(ctx, out, rulesPath, interfaceName, resolverIP, port)
+	ls, err := startConfiguredServer(ctx, serverConfig{out: out, rulesPath: rulesPath, port: port}, interfaceName, resolverIP)
 	if err != nil {
 		return err
 	}
@@ -162,7 +168,7 @@ func ServeContext(ctx context.Context, out io.Writer, rulesPath, interfaceName, 
 
 // ServeSystemContext supplies checked PAC URLs to the system proxy publisher.
 func ServeSystemContext(ctx context.Context, rulesPath, interfaceName, resolverIP string, port uint16, publish func(string) error, withdraw func()) error {
-	ls, err := startConfiguredServer(ctx, nil, rulesPath, interfaceName, resolverIP, port)
+	ls, err := startConfiguredServer(ctx, serverConfig{rulesPath: rulesPath, port: port}, interfaceName, resolverIP)
 	if err != nil {
 		return err
 	}
@@ -175,8 +181,8 @@ func ServeSystemContext(ctx context.Context, rulesPath, interfaceName, resolverI
 	return ls.servePAC(ctx, pac, publish, withdraw)
 }
 
-func startConfiguredServer(ctx context.Context, out io.Writer, rulesPath, interfaceName, resolverIP string, port uint16) (*liveServer, error) {
-	if _, err := domainrules.Read(rulesPath); err != nil {
+func startConfiguredServer(ctx context.Context, cfg serverConfig, interfaceName, resolverIP string) (*liveServer, error) {
+	if _, err := domainrules.Read(cfg.rulesPath); err != nil {
 		return nil, err
 	}
 	if interfaceName != "" {
@@ -201,14 +207,8 @@ func startConfiguredServer(ctx context.Context, out io.Writer, rulesPath, interf
 	}
 
 	ordinary := net.Dialer{Timeout: 2 * time.Second}
-	cfg := serverConfig{
-		out:       out,
-		rulesPath: rulesPath,
-		port:      port,
-		selected:  upstream{label: "selected", err: errors.New("the physical network is not known yet")},
-		ordinary: upstream{label: "ordinary",
-			resolve: net.DefaultResolver.LookupNetIP, dial: ordinary.DialContext},
-	}
+	cfg.selected = upstream{label: "selected", err: errors.New("the physical network is not known yet")}
+	cfg.ordinary = upstream{label: "ordinary", resolve: net.DefaultResolver.LookupNetIP, dial: ordinary.DialContext}
 	if interfaceName != "" && resolverIP != "" {
 		iface, err := net.InterfaceByName(interfaceName)
 		if err != nil {

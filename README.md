@@ -38,6 +38,10 @@ shows `Applied to macOS`, open the site in a new browser window.
 [Verify which route the browser uses](docs/service.md#verify-the-browser-route)
 by comparing the public IP address with and without a test rule enabled.
 
+For one terminal command, try `nashkan run -- curl https://example.com`.
+[Check which programs and destinations work](docs/run.md) before starting
+a shell or coding agent.
+
 Run `nashkan` in a terminal to manage your rules interactively. To remove the
 background service and keep your rules, run `nashkan uninstall` before
 removing the binary.

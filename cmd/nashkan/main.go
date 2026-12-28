@@ -53,6 +53,7 @@ func run(args []string, out, errOut io.Writer) int {
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui|status]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
+		fmt.Fprintln(errOut, "       nashkan [-rules path] run [-ignore-pause] [--] COMMAND [ARGUMENT...]")
 		fmt.Fprintln(errOut, "       nashkan setup")
 		fmt.Fprintln(errOut, "       nashkan uninstall [-delete-rules]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] serve [-interface NAME] [-resolver IP] [-port N]")
@@ -75,6 +76,9 @@ func run(args []string, out, errOut io.Writer) int {
 		return 1
 	}
 	command := flags.Arg(0)
+	if command == "run" {
+		return runThroughProxy(*path, flags.Args()[1:], errOut)
+	}
 	if command != "system" && *path == "" && pathErr != nil {
 		fmt.Fprintf(errOut, "nashkan: find the default rules file: %v (use -rules to select one)\n", pathErr)
 		return 1
@@ -232,6 +236,19 @@ func unusedRulesNotice(defaultPath string) string {
 	return "rules.json in this folder is not used. To use it, run: nashkan -rules rules.json"
 }
 
+func compareSavedRules(path string, st proxy.Status) (string, bool) {
+	resolved, err := domainrules.ResolvePath(path)
+	if err != nil {
+		return "unavailable", false
+	}
+	rules, err := domainrules.Read(resolved)
+	if err != nil {
+		return "unavailable", false
+	}
+	digest := domainrules.Digest(rules)
+	return digest, st.RulesDigest == digest && st.LastError == ""
+}
+
 func printStatus(store domainrules.Store, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -256,14 +273,7 @@ func printStatus(store domainrules.Store, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	savedDigest := "unavailable"
-	inSync := false
-	if resolved, err := domainrules.ResolvePath(store.Path); err == nil {
-		if rules, err := domainrules.Read(resolved); err == nil {
-			savedDigest = domainrules.Digest(rules)
-			inSync = st.RulesDigest == savedDigest && st.LastError == ""
-		}
-	}
+	savedDigest, inSync := compareSavedRules(store.Path, st)
 	if st.State == proxy.StateApplied && !inSync {
 		st.State, st.StateReason = proxy.StateSaved, "the background service has not loaded the saved rules"
 	}

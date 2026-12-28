@@ -480,6 +480,9 @@ func TestLiveRestartStaleSocketAndDuplicateProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if st.Address != ls2.Addr() {
+		t.Fatalf("address = %q, want %q", st.Address, ls2.Addr())
+	}
 	if st.RulesDigest != res.Digest || st.RulesDigest == oldDigest {
 		t.Fatalf("after restart digest = %s, want %s (old %s)", st.RulesDigest, res.Digest, oldDigest)
 	}

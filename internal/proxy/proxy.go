@@ -30,6 +30,7 @@ const (
 )
 
 type Status struct {
+	Address         string    `json:"address,omitempty"`
 	RulesPath       string    `json:"rules_path"`
 	RulesDigest     string    `json:"rules_digest"`
 	RuleCount       int       `json:"rule_count"`
@@ -200,6 +201,7 @@ type proxy struct {
 	lastError     string
 	state         string
 	stateReason   string
+	address       string
 	nextID        uint64
 	tunnels       map[string]map[uint64]*trackedTunnel
 	selectedCount int
@@ -394,6 +396,7 @@ func (p *proxy) statusLocked() Status {
 		NetworkError:    networkError,
 		State:           p.state,
 		StateReason:     p.stateReason,
+		Address:         p.address,
 	}
 }
 
