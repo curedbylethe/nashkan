@@ -99,7 +99,7 @@ interface.
 
 Add exceptions for internal names that only work through the VPN. They fail
 while an enabled rule covers them, because Nashkan looks them up on the
-physical network and refuses private addresses.
+physical network and connects only to [public addresses](#public-destinations).
 
 A page can also load files from unrelated domains, which need their own rules.
 If an enabled site is slow or incomplete, one of those domains may not answer
@@ -108,6 +108,32 @@ domains that a page uses.
 
 Rules from versions that matched exact names also cover subdomains after you
 upgrade. Check them with `nashkan list`.
+
+## Public destinations
+
+Any program that can connect to the loopback proxy can use it to reach
+public sites. Nashkan does not check the program or user. On both routes,
+it resolves the hostname once, skips unsuitable addresses and connects to
+each address it accepts in turn until one works. If none qualify, the proxy
+reports `DNS returned no public destination addresses`.
+
+Nashkan accepts unicast IPv4 and IPv6 destinations in the following ranges.
+
+- For IPv4, it excludes multicast and reserved space and the ranges that
+  [IANA's IPv4 registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml)
+  marks as not globally reachable. These include private, shared, loopback,
+  link-local, benchmarking and documentation addresses.
+- For native IPv6, it accepts only `2000::/3` and excludes ranges that
+  [IANA's IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml)
+  marks as not globally reachable.
+- More specific entries marked globally reachable take precedence inside
+  `192.0.0.0/24` and `2001::/23`. Nashkan refuses the deprecated relay
+  block `192.88.99.0/24`, Teredo (`2001::/32`) and the former ORCHID block
+  (`2001:10::/28`) because their public reachability is unclear.
+- IPv4-mapped addresses, well-known NAT64 (`64:ff9b::/96`) and 6to4
+  (`2002::/16`) qualify only if the embedded IPv4 address qualifies.
+  This lets DNS64 return public sites on IPv6-only networks. Nashkan
+  cannot identify a network's own NAT64 prefix within public IPv6 space.
 
 ## Use another rules file
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -75,17 +76,23 @@ func readBody(t *testing.T, resp *http.Response) string {
 
 func TestConnectRoutes(t *testing.T) {
 	origin := startEchoOrigin(t)
-	selectedIP := "192.0.2.1:443"
-	ordinaryIP := "192.0.2.2:443"
+	selectedIP := "11.0.0.1:443"
+	ordinaryIP := "11.0.0.2:443"
 	initial := map[string]bool{"selected.test": true, "except.selected.test": false, "disabled.test": false, "fail.test": true, "unreachable.test": true}
+	var lookups atomic.Int32
 	selectedResolve := func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		lookups.Add(1)
+		if host == "blocked.selected.test." {
+			return []netip.Addr{netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("2001:db8::1")}, nil
+		}
 		if host == "fail.test." {
 			return nil, fmt.Errorf("resolver unavailable")
 		}
-		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddrPort(selectedIP).Addr()}, nil
+		return []netip.Addr{netip.MustParseAddr("100.64.0.1"), netip.MustParseAddrPort(selectedIP).Addr()}, nil
 	}
 	ordinaryResolve := func(_ context.Context, _, _ string) ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddrPort(ordinaryIP).Addr()}, nil
+		lookups.Add(1)
+		return []netip.Addr{netip.MustParseAddr("198.18.0.1"), netip.MustParseAddrPort(ordinaryIP).Addr()}, nil
 	}
 
 	for _, tc := range []struct {
@@ -98,11 +105,13 @@ func TestConnectRoutes(t *testing.T) {
 		{"a.except.selected.test", ordinaryIP, 200, ""},
 		{"notselected.test", ordinaryIP, 200, ""},
 		{"disabled.test", ordinaryIP, 200, ""},
+		{"blocked.selected.test", "", 502, "no public destination addresses"},
 		{"fail.test", "", 502, "resolver unavailable"},
 		{"unreachable.test", selectedIP, 502, "scoped route unavailable"},
 		{"127.0.0.1", "", 400, ""},
 	} {
 		t.Run(tc.host, func(t *testing.T) {
+			lookups.Store(0)
 			dials := make(chan string, 2)
 			dial := func(ctx context.Context, _, address string) (net.Conn, error) {
 				dials <- address
@@ -137,6 +146,9 @@ func TestConnectRoutes(t *testing.T) {
 				if _, err := io.ReadFull(reader, body); err != nil || string(body) != "hello" {
 					t.Fatalf("unexpected tunnel payload %q, err=%v", body, err)
 				}
+			}
+			if got := lookups.Load(); tc.status != 400 && got != 1 {
+				t.Fatalf("lookups = %d, want 1", got)
 			}
 			if tc.destination != "" {
 				select {
@@ -234,8 +246,8 @@ func TestApplyRulesClosesMismatchedTunnels(t *testing.T) {
 	p := newProxy(
 		"",
 		map[string]bool{"disable.test": true, "keep.test": true, "enable.test": false},
-		upstream{label: "selected", resolve: resolve("192.0.2.1"), dial: dial},
-		upstream{label: "ordinary", resolve: resolve("192.0.2.2"), dial: dial},
+		upstream{label: "selected", resolve: resolve("11.0.0.1"), dial: dial},
+		upstream{label: "ordinary", resolve: resolve("11.0.0.2"), dial: dial},
 	)
 	server := httptest.NewServer(p)
 	defer server.Close()
@@ -295,8 +307,8 @@ func TestApplyRulesClosesMismatchedTunnels(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("disabled host reopen status = %d", resp.StatusCode)
 	}
-	if addr := <-dials; addr != "192.0.2.2:443" {
-		t.Fatalf("disabled host dialed %s, want ordinary 192.0.2.2:443", addr)
+	if addr := <-dials; addr != "11.0.0.2:443" {
+		t.Fatalf("disabled host dialed %s, want ordinary 11.0.0.2:443", addr)
 	}
 	echo := make([]byte, 2)
 	if _, err := io.ReadFull(reopenReader, echo); err != nil || string(echo) != "ok" {
@@ -345,7 +357,7 @@ func TestInSetupTunnelCanceledOnRuleChange(t *testing.T) {
 	}
 
 	t.Run("after hijack", func(t *testing.T) {
-		selected := staticUpstream("selected", "192.0.2.1", origin.Addr().String(), nil)
+		selected := staticUpstream("selected", "11.0.0.1", origin.Addr().String(), nil)
 		p := newProxy("", map[string]bool{"stall.test": true}, selected, upstream{})
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p.ServeHTTP(afterHijackWriter{w, func() {
@@ -381,7 +393,7 @@ func TestInSetupTunnelCanceledOnRuleChange(t *testing.T) {
 					case <-ctx.Done():
 						return nil, ctx.Err()
 					case <-release:
-						return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
+						return []netip.Addr{netip.MustParseAddr("11.0.0.1")}, nil
 					}
 				},
 				dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -389,7 +401,7 @@ func TestInSetupTunnelCanceledOnRuleChange(t *testing.T) {
 					return new(net.Dialer).DialContext(ctx, "tcp4", origin.Addr().String())
 				},
 			},
-			upstream{label: "ordinary", resolve: staticResolve("192.0.2.2"), dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			upstream{label: "ordinary", resolve: staticResolve("11.0.0.2"), dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return new(net.Dialer).DialContext(ctx, "tcp4", origin.Addr().String())
 			}},
 		)
@@ -447,8 +459,8 @@ func TestInSetupTunnelCanceledOnRuleChange(t *testing.T) {
 			p := newProxy(
 				"",
 				tc.initial,
-				upstream{label: "selected", resolve: staticResolve("192.0.2.1"), dial: selDial},
-				upstream{label: "ordinary", resolve: staticResolve("192.0.2.2"), dial: ordDial},
+				upstream{label: "selected", resolve: staticResolve("11.0.0.1"), dial: selDial},
+				upstream{label: "ordinary", resolve: staticResolve("11.0.0.2"), dial: ordDial},
 			)
 			server := httptest.NewServer(p)
 			defer server.Close()

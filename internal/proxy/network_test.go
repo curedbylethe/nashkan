@@ -27,7 +27,7 @@ func TestSelectedNetworkChanges(t *testing.T) {
 	dials := make(chan string, 8)
 	record := func(name string) func(string) { return func(string) { dials <- name } }
 	onNetwork := func(name string) upstream {
-		up := staticUpstream("selected", "192.0.2.1", origin.Addr().String(), record(name))
+		up := staticUpstream("selected", "11.0.0.1", origin.Addr().String(), record(name))
 		up.network = name
 		return up
 	}
@@ -47,7 +47,7 @@ func TestSelectedNetworkChanges(t *testing.T) {
 		return movedConn{conn}, err
 	}
 	ls := startTestLiveServer(t, rulesPath, onNetwork("lan"),
-		staticUpstream("ordinary", "192.0.2.2", origin.Addr().String(), record("ordinary")))
+		staticUpstream("ordinary", "11.0.0.2", origin.Addr().String(), record("ordinary")))
 
 	kept := connect(ls, "site.test", "lan")
 	defer kept.Close()
