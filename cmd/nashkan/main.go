@@ -236,6 +236,19 @@ func unusedRulesNotice(defaultPath string) string {
 	return "rules.json in this folder is not used. To use it, run: nashkan -rules rules.json"
 }
 
+func compareSavedRules(path string, st proxy.Status) (string, bool) {
+	resolved, err := domainrules.ResolvePath(path)
+	if err != nil {
+		return "unavailable", false
+	}
+	rules, err := domainrules.Read(resolved)
+	if err != nil {
+		return "unavailable", false
+	}
+	digest := domainrules.Digest(rules)
+	return digest, st.RulesDigest == digest && st.LastError == ""
+}
+
 func printStatus(store domainrules.Store, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -260,14 +273,7 @@ func printStatus(store domainrules.Store, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	savedDigest := "unavailable"
-	inSync := false
-	if resolved, err := domainrules.ResolvePath(store.Path); err == nil {
-		if rules, err := domainrules.Read(resolved); err == nil {
-			savedDigest = domainrules.Digest(rules)
-			inSync = st.RulesDigest == savedDigest && st.LastError == ""
-		}
-	}
+	savedDigest, inSync := compareSavedRules(store.Path, st)
 	if st.State == proxy.StateApplied && !inSync {
 		st.State, st.StateReason = proxy.StateSaved, "the background service has not loaded the saved rules"
 	}

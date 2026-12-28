@@ -47,6 +47,9 @@ func runThroughProxy(path string, args []string, errOut io.Writer) int {
 	if err := checkRunStatus(st, *ignore); err != nil {
 		return fail(125, err)
 	}
+	if _, ok := compareSavedRules(path, st); !ok {
+		return fail(125, errors.New("the running proxy has not loaded the saved rules; check nashkan status"))
+	}
 	env, err := runEnvironment(os.Environ(), "http://"+st.Address)
 	if err != nil {
 		return fail(125, err)

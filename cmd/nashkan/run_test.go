@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/curedbylethe/nashkan/internal/domainrules"
 	"github.com/curedbylethe/nashkan/internal/proxy"
 )
 
@@ -37,7 +38,13 @@ func TestRun(t *testing.T) {
 	check(125, "", "Usage")
 	check(125, "", "flag", "-wrong")
 	check(125, "", "setup", "-ignore-pause", "echo", "started")
-	set := startMockControl(t, path)
+	control := startMockControl(t, path)
+	set := func(st proxy.Status, code int) {
+		st.RulesDigest = domainrules.Digest(nil)
+		control(st, code)
+	}
+	control(proxy.Status{Address: addr, State: proxy.StateApplied, RulesDigest: "older"}, 200)
+	check(125, "", "rules", "-ignore-pause", "echo", "started")
 	set(proxy.Status{State: proxy.StateApplied}, 200)
 	check(125, "", "setup", "-ignore-pause", "echo", "started")
 	for _, reason := range []string{"another user is active on this Mac", "another macOS proxy, PAC or auto-discovery configuration is active", "no site is enabled"} {
@@ -63,6 +70,13 @@ func TestRun(t *testing.T) {
 	set(proxy.Status{Address: "other.test:8080"}, 200)
 	check(125, "", "address", "-ignore-pause", "echo", "started")
 	set(proxy.Status{Address: addr}, 200)
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(125, "", "rules", "echo", "started")
+	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	check(42, "inputa b||x\ny|--", "child", "--", "sh", "-c", `cat; printf '%s|%s|%s|%s' "$@"; echo child >&2; exit 42`, "sh", "a b", "", "x\ny", "--")
 	set(proxy.Status{Address: addr, State: proxy.StateApplied}, 200)
 	check(0, "alive\n", "", "nohup", os.Args[0], "-rules", path, "run", "sh", "-c", `kill -HUP $$; echo alive`)
