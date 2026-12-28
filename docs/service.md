@@ -9,7 +9,11 @@ an administrator password if it needs to install or replace the helper.
 nashkan setup
 ```
 
-Enabled sites then use your physical network in Safari, Chrome and Firefox.
+Safari, Chrome and Firefox then use your physical network for enabled sites
+on HTTPS ports 443 and 8443.
+On other HTTPS ports, enabled sites fail with a proxy error. Nashkan
+does not retry over the VPN.
+
 The service runs independently of the terminal in your login session. It
 [finds the physical network](network.md) under the VPN and always uses the
 [default rules file](rules.md).

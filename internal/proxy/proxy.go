@@ -77,7 +77,7 @@ type upstream struct {
 	dial    func(context.Context, string, string) (net.Conn, error)
 }
 
-func (up upstream) connect(ctx context.Context, host string) (net.Conn, error) {
+func (up upstream) connect(ctx context.Context, host, port string) (net.Conn, error) {
 	if up.err != nil {
 		return nil, up.err
 	}
@@ -94,7 +94,7 @@ func (up upstream) connect(ctx context.Context, host string) (net.Conn, error) {
 		if !ip.IsGlobalUnicast() || ip.IsPrivate() {
 			continue
 		}
-		conn, err := up.dial(ctx, "tcp", netip.AddrPortFrom(ip, 443).String())
+		conn, err := up.dial(ctx, "tcp", net.JoinHostPort(ip.String(), port))
 		if err == nil {
 			return conn, nil
 		}
@@ -420,8 +420,8 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host, port, err := net.SplitHostPort(r.URL.Host)
-	if err != nil || port != "443" {
-		http.Error(w, "expected CONNECT hostname:443", http.StatusBadRequest)
+	if err != nil || (port != "443" && port != "8443") {
+		http.Error(w, "expected CONNECT hostname:port (supported ports are 443 and 8443)", http.StatusBadRequest)
 		return
 	}
 	host, err = domainrules.NormalizeHost(host)
@@ -441,7 +441,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	const routeChanged = "route changed while connecting"
-	target, err := up.connect(dialCtx, host)
+	target, err := up.connect(dialCtx, host, port)
 	if err != nil {
 		if tunnel.isClosed() {
 			log.Printf("%s host=%s canceled: route changed during setup", up.label, host)

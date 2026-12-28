@@ -17,7 +17,10 @@ Keep the process running. It prints a loopback `proxy=` URL and an inline
 `pac=` URL from the same rule snapshot. Selected DNS and HTTPS use the
 [physical network](network.md). The browser verifies the origin's TLS
 certificate through the CONNECT tunnel. The proxy supports DNS hostnames
-with public addresses and HTTPS on port 443.
+with public addresses and HTTPS on ports 443 and 8443.
+On other HTTPS ports, enabled sites fail with a proxy error. Nashkan
+does not retry over the VPN.
+
 For private HTTPS services in a fixed-proxy profile, add those hostnames to
 the profile's bypass list so the browser uses the normal system route.
 Plain HTTP sent to the fixed proxy returns an error. PAC clients send HTTP
