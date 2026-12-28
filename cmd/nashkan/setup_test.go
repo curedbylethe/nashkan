@@ -453,3 +453,22 @@ func TestAgentReadOnlyFolder(t *testing.T) {
 	}
 	savePort(rules, 52345)
 }
+
+func TestFirstPortSaveDoesNotReplaceConcurrentFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "proxy-port")
+	data := strings.NewReader(portPrefix + "52345\n")
+	err := stageFile(path, data, 0600, func(staged, path string) error {
+		_, err := (domainrules.Store{Path: path}).Update(domainrules.Add, "example.com")
+		if err != nil {
+			return err
+		}
+		return publishPort(staged, path)
+	})
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("first save = %v", err)
+	}
+	rules, err := domainrules.Read(path)
+	if err != nil || !rules["example.com"] {
+		t.Fatalf("concurrent rules = %v, %v", rules, err)
+	}
+}

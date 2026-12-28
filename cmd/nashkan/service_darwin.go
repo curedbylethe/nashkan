@@ -74,11 +74,16 @@ func readPort(path string) uint16 {
 
 func savePort(rules string, port uint16) {
 	path := portPath(rules)
-	// Do not replace an unrelated file that predates port reuse.
-	if _, err := os.Lstat(path); !os.IsNotExist(err) && readPort(path) == 0 {
-		return
+	data := strings.NewReader(portPrefix + strconv.Itoa(int(port)) + "\n")
+	_ = stageFile(path, data, 0600, publishPort)
+}
+
+func publishPort(staged, path string) error {
+	// Only replace a known hint. Link fails if another file appears first.
+	if readPort(path) == 0 {
+		return os.Link(staged, path)
 	}
-	_ = replaceFile(path, strings.NewReader(portPrefix+strconv.Itoa(int(port))+"\n"), 0600, nil)
+	return os.Rename(staged, path)
 }
 
 // runAgent routes the default rules until its program is gone. It returns an

@@ -248,6 +248,17 @@ func (s service) unload(target string) error {
 
 // replaceFile puts source at path in one step, after check accepts the new file.
 func replaceFile(path string, source io.Reader, mode os.FileMode, check func(string) error) error {
+	return stageFile(path, source, mode, func(staged, path string) error {
+		if check != nil {
+			if err := check(staged); err != nil {
+				return err
+			}
+		}
+		return os.Rename(staged, path)
+	})
+}
+
+func stageFile(path string, source io.Reader, mode os.FileMode, publish func(string, string) error) error {
 	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
@@ -266,12 +277,7 @@ func replaceFile(path string, source io.Reader, mode os.FileMode, check func(str
 	if err := file.Close(); err != nil {
 		return err
 	}
-	if check != nil {
-		if err := check(file.Name()); err != nil {
-			return err
-		}
-	}
-	return os.Rename(file.Name(), path)
+	return publish(file.Name(), path)
 }
 
 func removeFiles(paths ...string) error {
