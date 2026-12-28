@@ -53,6 +53,7 @@ func run(args []string, out, errOut io.Writer) int {
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui|status]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
+		fmt.Fprintln(errOut, "       nashkan [-rules path] run [-ignore-pause] [--] COMMAND [ARGUMENT...]")
 		fmt.Fprintln(errOut, "       nashkan setup")
 		fmt.Fprintln(errOut, "       nashkan uninstall [-delete-rules]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] serve [-interface NAME] [-resolver IP] [-port N]")
@@ -75,6 +76,9 @@ func run(args []string, out, errOut io.Writer) int {
 		return 1
 	}
 	command := flags.Arg(0)
+	if command == "run" {
+		return runThroughProxy(*path, flags.Args()[1:], errOut)
+	}
 	if command != "system" && *path == "" && pathErr != nil {
 		fmt.Fprintf(errOut, "nashkan: find the default rules file: %v (use -rules to select one)\n", pathErr)
 		return 1

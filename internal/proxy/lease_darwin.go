@@ -298,7 +298,7 @@ func probe(address string) error {
 // ServeAgent runs the proxy on a free port and asks the helper at socket to
 // route the enabled hosts to it, until ctx ends or the proxy fails.
 func ServeAgent(ctx context.Context, rulesPath, socket string) error {
-	ls, err := startConfiguredServer(ctx, nil, rulesPath, "", "", 0)
+	ls, err := startConfiguredServer(ctx, serverConfig{rulesPath: rulesPath, agent: true}, "", "")
 	if err != nil {
 		return err
 	}

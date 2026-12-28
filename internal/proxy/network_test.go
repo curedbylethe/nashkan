@@ -90,9 +90,12 @@ func TestDiscoveryStartsAndStops(t *testing.T) {
 	if err := os.WriteFile(rulesPath, []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ls, err := startConfiguredServer(context.Background(), nil, rulesPath, "", "", 0)
+	ls, err := startConfiguredServer(context.Background(), serverConfig{rulesPath: rulesPath, agent: true}, "", "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if st := ls.Status(); st.State != StateSaved || st.Address != ls.Addr() {
+		t.Errorf("before lease: %+v", st)
 	}
 	// Either result is valid: it depends on the network of the machine.
 	if st := ls.Status(); (st.Network == "") == (st.NetworkError == "") {
