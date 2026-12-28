@@ -1,0 +1,112 @@
+# Route HTTPS in everyday browsers
+
+## Set up the background service
+
+Use a CGO-enabled macOS build. Run setup from your own account. Setup asks for
+an administrator password if it needs to install or replace the helper.
+
+```sh
+nashkan setup
+```
+
+Enabled sites then use your physical network in Safari, Chrome and Firefox.
+The service runs independently of the terminal in your login session. It
+[finds the physical network](network.md) under the VPN and always uses the
+[default rules file](rules.md).
+
+Setup installs two parts.
+
+| Part | Runs as | Task |
+| --- | --- | --- |
+| Agent, in `~/Library/LaunchAgents` | You | Runs the proxy and finds the network. |
+| Helper, in `/Library/PrivilegedHelperTools` and `/Library/LaunchDaemons` | root | Publishes a temporary, device-wide proxy setting for your enabled sites. |
+
+Turn off any other system proxy, proxy auto-configuration (PAC) or proxy auto-discovery. While another
+one is active, Nashkan withdraws its setting, and it continues when the other
+one is gone. It also pauses while another user is active on the Mac.
+
+A site can see the VPN address while Nashkan is stopped or paused, during a
+PAC failure, on Firefox's first request after enabling the site, or in a page
+that was already open. Open a new Safari window after enabling a site. HTTP
+pages use the ordinary route.
+
+## Check the service
+
+`nashkan status` prints one of these states and, if there is one, a
+`state_reason`.
+
+| State | Meaning |
+| --- | --- |
+| `Applied to macOS` | macOS uses your saved rules for new connections. |
+| `Saved` | Your rules are saved, but macOS does not use them now. |
+| `Setup needed` | A part is missing or has another version. Run `nashkan setup`. |
+
+If the agent or the helper stops, macOS removes the proxy setting and sites
+use the ordinary route. macOS can wait up to 10 seconds before it starts a
+part again. The helper withdraws the setting if the agent stops answering.
+This took 4 seconds in the [live service checks](service-results.md#live-results).
+The service writes no log. To see proxy messages, run `nashkan uninstall`
+and then start [`nashkan serve`](browser-profiles.md#start-the-proxy) in a terminal.
+
+## Upgrade or repair
+
+Run `nashkan setup` again after each upgrade, after you move the program, or
+to repair a partial setup. Setup restarts the agent and asks for your password
+only if the helper must change. If macOS blocks the agent, allow Nashkan in
+**Login Items & Extensions** under **General** in **System Settings** and run
+setup again.
+
+## Remove Nashkan
+
+Run `nashkan uninstall` before you remove the program to remove the
+background service.
+
+```sh
+nashkan uninstall
+```
+
+This removes the agent, the helper and the proxy setting, and keeps your
+rules. Add `-delete-rules` to delete them too. If you have already removed the
+program, use the helper's copy.
+
+```sh
+/Library/PrivilegedHelperTools/com.github.curedbylethe.nashkan.helper uninstall
+```
+
+The agent stops routing about one minute after the program is gone. If you
+install the program again, run `nashkan setup`.
+
+## Who can request routing
+
+All accounts on the Mac share one helper. It accepts requests from the last
+account that ran setup, and `nashkan uninstall` from any account removes it.
+**Any program that runs as this user can ask Nashkan to route a site**
+to a proxy on this Mac. The helper accepts only valid hostnames and a proxy on
+`127.0.0.1`, and it writes the PAC script itself. TLS still protects the
+content of the connections. The helper accepts at most 5000 enabled sites and
+exceptions together. With more, it routes none and `nashkan status` gives the
+reason.
+
+See [the background service results](service-results.md) for what is tested.
+
+## Route sites without installing the service
+
+Run the foreground command from your account with `sudo` and give the binary's
+full path if it is outside sudo's search path.
+
+```sh
+sudo "$(command -v nashkan)" system
+```
+
+This command uses your rules and publishes a temporary, device-wide proxy
+setting. Leave it running as you use Safari, Chrome or Firefox. Change rules
+from a second terminal as your regular user. Press Ctrl-C to stop and withdraw
+the setting. macOS also withdraws the setting when its owner process exits.
+Nashkan needs a CGO-enabled macOS build for this command. The temporary
+SystemConfiguration mechanism was tested on macOS 27.0.1. The background
+service and this command cannot run at the same time.
+
+Turn off any active system proxy, PAC or proxy auto-discovery before you start.
+If another setting becomes active, this command withdraws its setting and
+stops. Use [the isolated-profile setup](browser-profiles.md) if
+you need to leave the other system proxy active.

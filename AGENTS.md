@@ -6,8 +6,8 @@ physical-interface egress probe (`egress-probe.c`) and one command,
 proxy (`internal/proxy`).
 
 - Read [the workflow](.agents/workflow.md) for verification and documentation
-  requirements. Use the commands in [README.md](README.md) to build and run
-  the probe and `nashkan`.
+  requirements. Use the [quick start](README.md) for `nashkan` and the
+  [egress probe guide](docs/egress-probe.md) for the probe.
 - Keep the VPN policy and system routing in effect during measurements. Use
   the same HTTPS URL and destination address for both requests in each pair.
 - Use endpoint-observed source IPs and local route or interface evidence

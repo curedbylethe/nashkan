@@ -2,7 +2,9 @@
 
 Tested on macOS 27.0.1 with the CEF engine in cmux NEXT Nightly
 2.0.0 (build 5188488021801). Streisand was connected in its normal system
-tunnel mode. Wi-Fi was `en0`. The test used a dedicated fixed-proxy profile.
+tunnel mode. Wi-Fi was `en0`. The test used a dedicated fixed-proxy profile. This run predates subdomain
+matching and automatic rule reload. See the [current browser profile guide](browser-profiles.md)
+and [domain rules](rules.md#know-what-a-rule-covers) for current behavior.
 
 ## Browser routes and DNS
 
