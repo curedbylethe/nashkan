@@ -34,8 +34,10 @@ one is gone. It also pauses while another user is active on the Mac.
 
 A site can see the VPN address while Nashkan is stopped or paused, during a
 PAC failure, on Firefox's first request after enabling the site, or in a page
-that was already open. Open a new Safari window after enabling a site. HTTP
-pages use the ordinary route.
+that was already open. After a brief outage, an open Safari page can stay
+on the ordinary route even after Nashkan resumes routing. Try a new Safari
+window after an outage or after enabling a site. HTTP pages use the ordinary
+route.
 
 ## Check the service
 
