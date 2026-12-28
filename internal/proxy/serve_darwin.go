@@ -69,7 +69,7 @@ func startServer(ctx context.Context, cfg serverConfig) (*liveServer, error) {
 	p.address = listener.Addr().String()
 	// Control starts before the first lease reply. Only foreground servers have an empty state.
 	if cfg.agent {
-		p.awaitLease()
+		p.state, p.stateReason = StateSetup, "waiting for the Nashkan helper"
 	}
 	watchCtx, watchCancel := context.WithCancel(ctx)
 	watchDone, err := startRulesWatcher(watchCtx, resolvedPath, func() {

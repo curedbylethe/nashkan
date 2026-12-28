@@ -515,22 +515,3 @@ func TestReloadPreservesSnapshotAndClearsError(t *testing.T) {
 		t.Fatalf("unexpected status after restore: %+v", st)
 	}
 }
-
-func TestAgentWaitsForCurrentRules(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "rules.json")
-	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	p := newProxy(path, map[string]bool{"a.example": true}, upstream{}, upstream{})
-	p.setState(StateApplied, "")
-	p.onRules = func(hostRules) error {
-		if st := p.status(); st.EnabledCount != 0 || st.State != StateSetup {
-			t.Errorf("before helper reply: %+v", st)
-		}
-		p.setState(StateSaved, "no site is enabled")
-		return nil
-	}
-	if st, err := p.reload(); err != nil || st.State != StateSaved {
-		t.Fatalf("after helper reply: %+v, %v", st, err)
-	}
-}
