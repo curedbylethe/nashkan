@@ -73,7 +73,8 @@ for cmux.
 
 Open an approved domestic site and a separate approved HTTPS source-address
 reflector. Compare the reflector's result with its
-[ordinary probe result](egress-probe.md).
+[ordinary probe result](egress-probe.md), using the same HTTPS URL and
+destination IP address for both requests.
 Match the domestic host's selected TCP socket to the physical interface, and
 [check the interface of the DNS query](network-results.md#repeat-the-dns-check).
 Use the site request log to identify any redirect or third-party host that
