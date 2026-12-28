@@ -60,8 +60,8 @@ launchctl print "gui/$(id -u)/com.github.curedbylethe.nashkan"
 ls -l /Library/PrivilegedHelperTools /Library/LaunchDaemons ~/Library/LaunchAgents
 ```
 
-Keep the VPN connected. For routes, compare an approved HTTPS source-address
-reflector in a new browser window with the ordinary route. For times, run
+Keep the VPN connected. For routes, follow the
+[browser route check](service.md#verify-the-browser-route). For times, run
 `nashkan status` in a loop.
 
 | Check | Expected result |

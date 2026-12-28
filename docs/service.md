@@ -51,15 +51,19 @@ and then start [`nashkan serve`](browser-profiles.md#start-the-proxy) in a termi
 ## Verify the browser route
 
 Keep the VPN connected. Use an approved HTTPS endpoint that reports the
-public IP address it sees. Add a rule for that hostname, then disable it to
-record the ordinary route. Enable the rule and repeat with the same URL.
-Wait for `in_sync=true` in `nashkan status` after each edit, and open a fresh
-browser window for each request.
+public IP address it sees. Choose a hostname that resolves to the same single
+destination IP address on both routes. Add a rule for that hostname, then
+disable it to record the ordinary route. Enable the rule and repeat with the
+same HTTPS URL. Wait for `in_sync=true` in `nashkan status` after each edit,
+and open a fresh browser window for each request.
 
-Different addresses show different egress. To confirm which one uses the
-physical network, compare with the [interface-bound probe](egress-probe.md).
-Matching addresses alone leave the browser route inconclusive. Remove a rule
-you created for the test, or restore an existing rule to its original state.
+Different source addresses show that the endpoint observed different public
+IPs. To identify the physical route, compare with the
+[interface-bound probe](egress-probe.md).
+If you cannot confirm that both requests reached the same destination address,
+or if the endpoint reports the same source address, treat the browser route as
+inconclusive. Remove a rule you created for the test, or restore an existing
+rule to its original state.
 
 ## Upgrade or repair
 
