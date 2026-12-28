@@ -35,6 +35,8 @@ Run setup from your own account. It can ask for an administrator password to
 install the helper that sets the macOS proxy. If you already use a system
 proxy, use an [isolated browser profile](docs/browser-profiles.md). When status
 shows `Applied to macOS`, open the site in a new browser window.
+[Verify which route the browser uses](docs/service.md#verify-the-browser-route)
+by comparing the public IP address with and without a test rule enabled.
 
 Run `nashkan` in a terminal to manage your rules interactively. To remove the
 background service and keep your rules, run `nashkan uninstall` before

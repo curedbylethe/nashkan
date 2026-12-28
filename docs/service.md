@@ -37,7 +37,7 @@ pages use the ordinary route.
 
 | State | Meaning |
 | --- | --- |
-| `Applied to macOS` | macOS uses your saved rules for new connections. |
+| `Applied to macOS` | Nashkan has loaded your saved rules and published the proxy setting to macOS. |
 | `Saved` | Your rules are saved, but macOS does not use them now. |
 | `Setup needed` | A part is missing or has another version. Run `nashkan setup`. |
 
@@ -47,6 +47,19 @@ part again. The helper withdraws the setting if the agent stops answering.
 This took 4 seconds in the [live service checks](service-results.md#live-results).
 The service writes no log. To see proxy messages, run `nashkan uninstall`
 and then start [`nashkan serve`](browser-profiles.md#start-the-proxy) in a terminal.
+
+## Verify the browser route
+
+Keep the VPN connected. Use an approved HTTPS endpoint that reports the
+public IP address it sees. Add a rule for that hostname, then disable it to
+record the ordinary route. Enable the rule and repeat with the same URL.
+Wait for `in_sync=true` in `nashkan status` after each edit, and open a fresh
+browser window for each request.
+
+Different addresses show different egress. To confirm which one uses the
+physical network, compare with the [interface-bound probe](egress-probe.md).
+Matching addresses alone leave the browser route inconclusive. Remove a rule
+you created for the test, or restore an existing rule to its original state.
 
 ## Upgrade or repair
 
