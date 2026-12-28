@@ -41,6 +41,11 @@ func startEchoOrigin(t *testing.T) net.Listener {
 
 func openConnect(t *testing.T, proxyAddr, host, trailing string) (net.Conn, *bufio.Reader, *http.Response) {
 	t.Helper()
+	return openConnectTarget(t, proxyAddr, host+":443", trailing)
+}
+
+func openConnectTarget(t *testing.T, proxyAddr, target, trailing string) (net.Conn, *bufio.Reader, *http.Response) {
+	t.Helper()
 	conn, err := net.Dial("tcp", proxyAddr)
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +54,7 @@ func openConnect(t *testing.T, proxyAddr, host, trailing string) (net.Conn, *buf
 		_ = conn.Close()
 		t.Fatal(err)
 	}
-	fmt.Fprintf(conn, "CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n%s", host, host, trailing)
+	fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n%s", target, target, trailing)
 	reader := bufio.NewReader(conn)
 	reply, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
 	if err != nil {
@@ -162,6 +167,57 @@ func TestConnectRoutes(t *testing.T) {
 	}
 }
 
+func TestConnectPorts(t *testing.T) {
+	rules := map[string]bool{"selected.test": true, "except.selected.test": false}
+	// Exercise the handler directly, including authorities net/http rejects while parsing.
+	for _, suffix := range []string{"", ":", ":0", ":-1", ":https", ":65536", ":0443", ":08443", ":443 ", ":22", ":9443"} {
+		t.Run("invalid"+suffix, func(t *testing.T) {
+			up := upstream{} // Any lookup or dial would panic.
+			r := httptest.NewRequest(http.MethodConnect, "selected.test:443", nil)
+			r.URL.Host = "selected.test" + suffix
+			w := httptest.NewRecorder()
+			newProxy("", rules, up, up).ServeHTTP(w, r)
+			if w.Code != 400 || !strings.Contains(w.Body.String(), "443 and 8443") {
+				t.Fatalf("got %d %q", w.Code, w.Body.String())
+			}
+		})
+	}
+
+	for _, port := range []string{"443", "8443"} {
+		for _, tc := range []struct{ host, route string }{
+			{"selected.test", "selected"}, {"cdn.selected.test", "selected"},
+			{"except.selected.test", "ordinary"}, {"other.test", "ordinary"},
+		} {
+			t.Run(tc.host+":"+port, func(t *testing.T) {
+				ip := netip.AddrFrom4([4]byte{93, 184, 216, 34})
+				var dialed string
+				route := func(name string) upstream {
+					return upstream{
+						resolve: func(context.Context, string, string) ([]netip.Addr, error) { return []netip.Addr{ip}, nil },
+						dial: func(_ context.Context, _, addr string) (net.Conn, error) {
+							dialed = name + " " + addr
+							return nil, fmt.Errorf("stub dial")
+						},
+					}
+				}
+				p := newProxy("", rules, route("selected"), route("ordinary"))
+				r := httptest.NewRequest(http.MethodConnect, tc.host+":"+port, nil)
+				p.ServeHTTP(httptest.NewRecorder(), r)
+				if want := tc.route + " " + ip.String() + ":" + port; dialed != want {
+					t.Fatalf("dialed %q, want %q", dialed, want)
+				}
+				ip = netip.MustParseAddr("10.0.0.1")
+				dialed = ""
+				w := httptest.NewRecorder()
+				p.ServeHTTP(w, r)
+				if w.Code != 502 || dialed != "" {
+					t.Fatalf("private address: status %d, dialed %q", w.Code, dialed)
+				}
+			})
+		}
+	}
+}
+
 func waitForCondition(t *testing.T, timeout time.Duration, check func() bool, msg string) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -201,6 +257,11 @@ func TestApplyRulesClosesMismatchedTunnels(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("disable.test status = %d", resp.StatusCode)
 	}
+	altConn, altReader, resp := openConnectTarget(t, server.Listener.Addr().String(), "cdn.disable.test:8443", "")
+	defer altConn.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("disable.test:8443 status = %d", resp.StatusCode)
+	}
 	keepConn, keepReader, resp := openConnect(t, server.Listener.Addr().String(), "cdn.keep.test", "")
 	defer keepConn.Close()
 	if resp.StatusCode != 200 {
@@ -211,24 +272,24 @@ func TestApplyRulesClosesMismatchedTunnels(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("enable.test status = %d", resp.StatusCode)
 	}
-	for range 3 {
+	for range 4 {
 		<-dials
 	}
 
 	st := p.status()
-	if st.SelectedTunnels != 2 || st.OrdinaryTunnels != 1 {
+	if st.SelectedTunnels != 3 || st.OrdinaryTunnels != 1 {
 		t.Fatalf("unexpected tunnel counts: %+v", st)
 	}
 
 	changed, closed, _, _ := p.applyRules(map[string]bool{"disable.test": false, "keep.test": true, "enable.test": true})
-	if !changed || closed != 2 {
-		t.Fatalf("applyRules: changed=%v closed=%d, want true, 2", changed, closed)
+	if !changed || closed != 3 {
+		t.Fatalf("applyRules: changed=%v closed=%d, want true, 3", changed, closed)
 	}
 
-	for name, r := range map[string]*bufio.Reader{"disable.test": disableReader, "enable.test": enableReader} {
+	for name, r := range map[string]*bufio.Reader{"disable.test": disableReader, "disable.test:8443": altReader, "enable.test": enableReader} {
 		buf := make([]byte, 1)
-		if _, err := r.Read(buf); err == nil {
-			t.Fatalf("%s remained open after rule change", name)
+		if _, err := r.Read(buf); err != io.EOF {
+			t.Fatalf("%s after rule change: got %v, want EOF", name, err)
 		}
 	}
 

@@ -87,6 +87,17 @@ func TestPACAndProxyAgreeOnRoutes(t *testing.T) {
 	calls = append(calls, `FindProxyForURL("https://cdn.selected.test/", "CDN.Selected.test.")`, `FindProxyForURL("http://selected.test/", "selected.test")`)
 	want = append(want, viaProxy, "DIRECT")
 
+	for _, tc := range []struct{ url, host, route string }{
+		{"https://selected.test:443/", "selected.test", viaProxy},
+		{"https://selected.test:8443/", "selected.test", viaProxy},
+		{"https://selected.test:9443/", "selected.test", viaProxy},
+		{"https://except.selected.test:8443/", "except.selected.test", "DIRECT"},
+		{"https://[::1]:8443/", "::1", "DIRECT"},
+	} {
+		calls = append(calls, fmt.Sprintf("FindProxyForURL(%q, %q)", tc.url, tc.host))
+		want = append(want, tc.route)
+	}
+
 	script := rules.pacScript("127.0.0.1:8080") + "function run() { return [" + strings.Join(calls, ",") + "].join('|'); }"
 	cmd := exec.Command("/usr/bin/osascript", "-l", "JavaScript", "-")
 	cmd.Stdin = strings.NewReader(script)
