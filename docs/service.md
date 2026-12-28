@@ -56,7 +56,8 @@ helper publishes a fresh PAC URL after the PAC server answers.
 
 `port_changed=true` means the last start could not keep the saved port.
 A missing or invalid file leaves nothing to compare, so `false` does
-not guarantee the same address. Restart [running commands](run.md) if
+not guarantee the same address. The agent replaces a damaged file on
+the next successful save. Restart [running commands](run.md) if
 the address changed. Another program on the old port can see destination
 hostnames and block requests. Certificate checks protect the HTTPS content.
 
@@ -102,10 +103,9 @@ nashkan uninstall
 ```
 
 This removes the agent, the helper and the proxy setting, and keeps your
-rules and saved port. Add `-delete-rules` to delete both. Nashkan leaves
-unrecognized files alone, including a damaged `proxy-port`. If you have
-already removed the program, use the helper's copy. Older helpers leave
-the saved port in place even with `-delete-rules`.
+rules and saved port. Add `-delete-rules` to delete both. If you have already
+removed the program, use the helper's copy. Older helpers leave the saved
+port in place even with `-delete-rules`.
 
 ```sh
 /Library/PrivilegedHelperTools/com.github.curedbylethe.nashkan.helper uninstall

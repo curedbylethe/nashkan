@@ -255,8 +255,7 @@ func TestDeleteRulesKeepsOtherFiles(t *testing.T) {
 			}
 		}
 	}
-	write("rules.json", ".rules.json.lock", "notes.txt")
-	savePort(rules, 52345)
+	write("rules.json", ".rules.json.lock", "proxy-port", "notes.txt")
 	if err := deleteRulesFile(rules); err != nil {
 		t.Fatal(err)
 	}
@@ -377,18 +376,18 @@ func TestAgentPortFile(t *testing.T) {
 	if readPort(path) != 0 {
 		t.Fatal("missing hint")
 	}
-	for _, bad := range []string{"", "0", "80", "-1", "65536", "1234x", "12345\nextra"} {
-		if err := os.WriteFile(path, []byte(portPrefix+bad), 0600); err != nil {
+	for _, bad := range []string{"", "nashkan-port=", "broken", "0", "80", "-1", "65536", "1234x", "12345\nextra"} {
+		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if readPort(path) != 0 {
 			t.Fatalf("accepted %q", bad)
 		}
+		savePort(rules, 1234)
+		if got := readPort(path); got != 1234 {
+			t.Errorf("after replacing %q, got port %d", bad, got)
+		}
 	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	savePort(rules, 1234)
 	savePort(rules, 65535)
 	if got := readPort(path); got != 65535 {
 		t.Fatalf("saved %d", got)
@@ -402,39 +401,6 @@ func TestAgentPortFile(t *testing.T) {
 	savePort(rules, 1234)
 	if readPort(path) != 0 {
 		t.Fatal("directory hint")
-	}
-}
-
-func TestPortHintPreservesLinkedRules(t *testing.T) {
-	rules := filepath.Join(t.TempDir(), "rules.json")
-	if err := os.WriteFile(portPath(rules), []byte("{}"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(portPath(rules), rules); err != nil {
-		t.Fatal(err)
-	}
-	savePort(rules, 52345)
-	if got, err := os.ReadFile(rules); err != nil || string(got) != "{}" {
-		t.Fatalf("rules = %q, %v", got, err)
-	}
-}
-
-func TestPortHintPreservesOtherFiles(t *testing.T) {
-	rules := filepath.Join(t.TempDir(), "rules.json")
-	for _, path := range []string{rules, portPath(rules)} {
-		if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	savePort(rules, 52345)
-	if got, err := os.ReadFile(portPath(rules)); err != nil || string(got) != "{}" {
-		t.Errorf("other rules = %q, %v", got, err)
-	}
-	if err := deleteRulesFile(rules); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(portPath(rules)); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -452,23 +418,4 @@ func TestAgentReadOnlyFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	savePort(rules, 52345)
-}
-
-func TestFirstPortSaveDoesNotReplaceConcurrentFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "proxy-port")
-	data := strings.NewReader(portPrefix + "52345\n")
-	err := stageFile(path, data, 0600, func(staged, path string) error {
-		_, err := (domainrules.Store{Path: path}).Update(domainrules.Add, "example.com")
-		if err != nil {
-			return err
-		}
-		return publishPort(staged, path)
-	})
-	if !errors.Is(err, os.ErrExist) {
-		t.Fatalf("first save = %v", err)
-	}
-	rules, err := domainrules.Read(path)
-	if err != nil || !rules["example.com"] {
-		t.Fatalf("concurrent rules = %v, %v", rules, err)
-	}
 }

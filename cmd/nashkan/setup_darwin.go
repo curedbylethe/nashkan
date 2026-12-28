@@ -248,17 +248,6 @@ func (s service) unload(target string) error {
 
 // replaceFile puts source at path in one step, after check accepts the new file.
 func replaceFile(path string, source io.Reader, mode os.FileMode, check func(string) error) error {
-	return stageFile(path, source, mode, func(staged, path string) error {
-		if check != nil {
-			if err := check(staged); err != nil {
-				return err
-			}
-		}
-		return os.Rename(staged, path)
-	})
-}
-
-func stageFile(path string, source io.Reader, mode os.FileMode, publish func(string, string) error) error {
 	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
@@ -277,7 +266,12 @@ func stageFile(path string, source io.Reader, mode os.FileMode, publish func(str
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return publish(file.Name(), path)
+	if check != nil {
+		if err := check(file.Name()); err != nil {
+			return err
+		}
+	}
+	return os.Rename(file.Name(), path)
 }
 
 func removeFiles(paths ...string) error {
@@ -416,13 +410,8 @@ func deleteRulesFile(path string) error {
 		return err
 	}
 	dir, name := filepath.Split(target)
-	if err := removeFiles(target, filepath.Join(dir, "."+name+".lock"), path); err != nil {
+	if err := removeFiles(target, filepath.Join(dir, "."+name+".lock"), path, portPath(path)); err != nil {
 		return err
-	}
-	if hint := portPath(path); readPort(hint) != 0 {
-		if err := removeFiles(hint); err != nil {
-			return err
-		}
 	}
 	_ = syscall.Rmdir(filepath.Dir(path)) // keeps a link, and a folder that holds anything else
 	return nil

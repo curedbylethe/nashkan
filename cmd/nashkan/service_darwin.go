@@ -48,8 +48,6 @@ func portPath(rules string) string {
 	return filepath.Join(filepath.Dir(rules), "proxy-port")
 }
 
-const portPrefix = "nashkan-port="
-
 func readPort(path string) uint16 {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -61,11 +59,11 @@ func readPort(path string) uint16 {
 		return 0
 	}
 	// Five digits and an optional newline, plus one byte to detect excess data.
-	data, err := io.ReadAll(io.LimitReader(f, int64(len(portPrefix)+7)))
-	if err != nil || len(data) > len(portPrefix)+6 || !strings.HasPrefix(string(data), portPrefix) {
+	data, err := io.ReadAll(io.LimitReader(f, 7))
+	if err != nil || len(data) > 6 {
 		return 0
 	}
-	port, err := strconv.ParseUint(strings.TrimSuffix(string(data[len(portPrefix):]), "\n"), 10, 16)
+	port, err := strconv.ParseUint(strings.TrimSuffix(string(data), "\n"), 10, 16)
 	if err != nil || port < 1024 {
 		return 0
 	}
@@ -73,17 +71,8 @@ func readPort(path string) uint16 {
 }
 
 func savePort(rules string, port uint16) {
-	path := portPath(rules)
-	data := strings.NewReader(portPrefix + strconv.Itoa(int(port)) + "\n")
-	_ = stageFile(path, data, 0600, publishPort)
-}
-
-func publishPort(staged, path string) error {
-	// Only replace a known hint. Link fails if another file appears first.
-	if readPort(path) == 0 {
-		return os.Link(staged, path)
-	}
-	return os.Rename(staged, path)
+	data := strings.NewReader(strconv.Itoa(int(port)) + "\n")
+	_ = replaceFile(portPath(rules), data, 0600, nil)
 }
 
 // runAgent routes the default rules until its program is gone. It returns an
