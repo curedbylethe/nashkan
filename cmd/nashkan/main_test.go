@@ -306,7 +306,7 @@ func TestLiveProxySyncAndStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	alphaDigest := domainrules.Digest(rules)
-	setState(proxy.Status{RulesDigest: alphaDigest, RuleCount: 1, EnabledCount: 1, SelectedTunnels: 2, OrdinaryTunnels: 1,
+	setState(proxy.Status{RulesDigest: alphaDigest, RuleCount: 1, EnabledCount: 1, SelectedTunnels: 2, OrdinaryTunnels: 1, Address: "127.0.0.1:52345", PortChanged: true,
 		Network: "Wi-Fi (en0)", NetworkError: "no DNS server"}, http.StatusOK)
 	out, _ := cli(0, "status")
 	for _, want := range []string{
@@ -316,6 +316,7 @@ func TestLiveProxySyncAndStatus(t *testing.T) {
 		"rules=1",
 		"enabled=1",
 		"tunnels_selected=2",
+		"address=127.0.0.1:52345", "port_changed=true",
 		"tunnels_ordinary=1",
 		"network=Wi-Fi (en0)",
 		"network_error=no DNS server",

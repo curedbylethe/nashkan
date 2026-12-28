@@ -30,6 +30,7 @@ const (
 )
 
 type Status struct {
+	PortChanged     bool      `json:"port_changed,omitempty"`
 	Address         string    `json:"address,omitempty"`
 	RulesPath       string    `json:"rules_path"`
 	RulesDigest     string    `json:"rules_digest"`
@@ -201,6 +202,7 @@ type proxy struct {
 	lastError     string
 	state         string
 	stateReason   string
+	portChanged   bool
 	address       string
 	nextID        uint64
 	tunnels       map[string]map[uint64]*trackedTunnel
@@ -397,6 +399,7 @@ func (p *proxy) statusLocked() Status {
 		State:           p.state,
 		StateReason:     p.stateReason,
 		Address:         p.address,
+		PortChanged:     p.portChanged,
 	}
 }
 

@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -41,6 +44,43 @@ func checkHelperVersion(args []string) error {
 	return nil
 }
 
+func portPath(rules string) string {
+	return filepath.Join(filepath.Dir(rules), "proxy-port")
+}
+
+func readPort(path string) uint16 {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return 0
+	}
+	// Five digits and an optional newline, plus one byte to detect excess data.
+	data, err := io.ReadAll(io.LimitReader(f, 7))
+	if err != nil || len(data) > 6 {
+		return 0
+	}
+	port, err := strconv.ParseUint(strings.TrimSuffix(string(data), "\n"), 10, 16)
+	if err != nil || port < 1024 {
+		return 0
+	}
+	return uint16(port)
+}
+
+func savePort(rules string, port uint16) {
+	path := portPath(rules)
+	// A user may have linked rules.json to this name.
+	if hint, err := os.Stat(path); err == nil {
+		if target, err := os.Stat(rules); err != nil || os.SameFile(hint, target) {
+			return
+		}
+	}
+	_ = replaceFile(path, strings.NewReader(strconv.Itoa(int(port))+"\n"), 0600, nil)
+}
+
 // runAgent routes the default rules until its program is gone. It returns an
 // error after any other end, which makes launchd start it again.
 func runAgent([]string) error {
@@ -59,7 +99,8 @@ func runAgent([]string) error {
 	defer stop()
 	ctx, cancel := watchProgram(ctx, program, programInterval, programGrace)
 	defer cancel()
-	if err := proxy.ServeAgent(ctx, path, helperSocketPath); err != nil {
+	save := func(port uint16) { savePort(path, port) }
+	if err := proxy.ServeAgent(ctx, path, helperSocketPath, readPort(portPath(path)), save); err != nil {
 		return err
 	}
 	if cause := context.Cause(ctx); !errors.Is(cause, errProgramGone) {

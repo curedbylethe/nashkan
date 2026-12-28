@@ -254,7 +254,7 @@ func TestDeleteRulesKeepsOtherFiles(t *testing.T) {
 			}
 		}
 	}
-	write("rules.json", ".rules.json.lock", "notes.txt")
+	write("rules.json", ".rules.json.lock", "proxy-port", "notes.txt")
 	if err := deleteRulesFile(rules); err != nil {
 		t.Fatal(err)
 	}
@@ -364,4 +364,51 @@ func TestServiceCommandsAndStates(t *testing.T) {
 	setState(proxy.Status{State: proxy.StateSetup, StateReason: "no helper"}, http.StatusOK)
 	cli(0, "", "Setup needed: no helper", "add", "d.example")
 	cli(0, "state=Setup needed\nstate_reason=no helper\n", "", "status")
+}
+
+func TestAgentPortFile(t *testing.T) {
+	rules := filepath.Join(t.TempDir(), "rules.json")
+	path := portPath(rules)
+	if err := os.WriteFile(rules, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if readPort(path) != 0 {
+		t.Fatal("missing hint")
+	}
+	for _, bad := range []string{"", "0", "80", "-1", "65536", "1234x", "12345\nextra"} {
+		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if readPort(path) != 0 {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	savePort(rules, 65535)
+	if got := readPort(path); got != 65535 {
+		t.Fatalf("saved %d", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	savePort(rules, 1234)
+	if readPort(path) != 0 {
+		t.Fatal("directory hint")
+	}
+}
+
+func TestPortHintPreservesLinkedRules(t *testing.T) {
+	rules := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(portPath(rules), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(portPath(rules), rules); err != nil {
+		t.Fatal(err)
+	}
+	savePort(rules, 52345)
+	if got, err := os.ReadFile(rules); err != nil || string(got) != "{}" {
+		t.Fatalf("rules = %q, %v", got, err)
+	}
 }
