@@ -117,6 +117,13 @@ it resolves the hostname once, skips unsuitable addresses and connects to
 each address it accepts in turn until one works. If none qualify, the proxy
 reports `DNS returned no public destination addresses`.
 
+Some VPN and proxy apps use a “fake IP” mode that returns placeholder
+addresses from `198.18.0.0/15`. In a fixed-proxy profile, Nashkan uses
+the system resolver for sites without an enabled rule. If it returns
+only these placeholders, every such site fails with the error above.
+Turn off fake IP mode in the app or [use the PAC](browser-profiles.md#use-a-browser-that-accepts-a-pac-url)
+so the browser sends only enabled sites to Nashkan.
+
 Nashkan accepts unicast IPv4 and IPv6 destinations in the following ranges.
 
 - For IPv4, it excludes multicast and reserved space and the ranges that
