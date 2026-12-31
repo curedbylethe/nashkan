@@ -52,6 +52,7 @@ func run(args []string, out, errOut io.Writer) int {
 	showVersion := flags.Bool("version", false, "Print the version and exit")
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, "Usage: nashkan [-rules path] [list|tui|status]")
+		fmt.Fprintln(errOut, "       nashkan [-rules path] doctor [--json]")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] {add|remove|enable|disable} DOMAIN")
 		fmt.Fprintln(errOut, "       nashkan [-rules path] run [-ignore-pause] [--] COMMAND [ARGUMENT...]")
 		fmt.Fprintln(errOut, "       nashkan setup")
@@ -78,6 +79,18 @@ func run(args []string, out, errOut io.Writer) int {
 	command := flags.Arg(0)
 	if command == "run" {
 		return runThroughProxy(*path, flags.Args()[1:], errOut)
+	}
+	if command == "doctor" {
+		emptyRules := false
+		flags.Visit(func(f *flag.Flag) {
+			emptyRules = emptyRules || f.Name == "rules" && *path == ""
+		})
+		if emptyRules {
+			fmt.Fprintln(errOut, "nashkan: -rules requires a nonempty path")
+			return 2
+		}
+		store := domainrules.Store{Path: *path, CreateDir: *path == defaultPath && pathErr == nil}
+		return runDoctor(store, flags.Args()[1:], out, errOut)
 	}
 	if command != "system" && *path == "" && pathErr != nil {
 		fmt.Fprintf(errOut, "nashkan: find the default rules file: %v (use -rules to select one)\n", pathErr)

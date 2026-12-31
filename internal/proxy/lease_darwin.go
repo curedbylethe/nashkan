@@ -208,7 +208,8 @@ func readMessage(conn *net.UnixConn, data []byte) (int, []int, error) {
 	control := make([]byte, 4096)
 	n, controlled, _, _, err := conn.ReadMsgUnix(data, control)
 	if err != nil {
-		return n, nil, err
+		// ReadMsgUnix can return -1 on Darwin. An io.Reader must return a nonnegative count.
+		return max(n, 0), nil, err
 	}
 	messages, err := syscall.ParseSocketControlMessage(control[:controlled])
 	var received []int
@@ -278,6 +279,15 @@ func checkHosts(hosts, except []string) (hostRules, error) {
 		rules[host] = i < len(hosts)
 	}
 	return rules, nil
+}
+
+// ProbeLoopback checks for a reply without sending a destination or opening a tunnel.
+func ProbeLoopback(address string) error {
+	endpoint, err := netip.ParseAddrPort(address)
+	if err != nil || endpoint.Addr() != netip.AddrFrom4([4]byte{127, 0, 0, 1}) || endpoint.Port() == 0 {
+		return errors.New("expected a local Nashkan proxy address")
+	}
+	return probe(endpoint.String())
 }
 
 // probe gets any answer from the proxy. A stopped process still accepts connections.

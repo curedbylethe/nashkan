@@ -40,6 +40,50 @@ on the ordinary route even after Nashkan resumes routing. Try a new Safari
 window after an outage or after enabling a site. HTTP pages use the ordinary
 route.
 
+## Diagnose local problems
+
+Run doctor from the account that starts Nashkan.
+
+```sh
+nashkan doctor
+```
+
+For a foreground proxy started with a custom rules file, select the same
+file with `nashkan -rules PATH doctor`. Add `--json` after `doctor` to
+write one versioned JSON report to stdout. Usage and output errors go to
+stderr. The JSON report includes each finding's section, status, name,
+message, and any details or fixes.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | All applicable checks completed without a failure. The report can contain warnings, such as a changed proxy port. |
+| `1` | At least one check failed. Follow its fix and rerun doctor. |
+| `2` | Invalid arguments or the report could not be written. |
+| `3` | A check was indeterminate and no check failed. Follow the advice on the skipped check. |
+
+If a downstream command closes a pipe early, macOS can terminate doctor
+with `SIGPIPE`. Shells commonly report exit status `141` in this case.
+
+Doctor validates saved rules, compares them with the running proxy's
+snapshot, and asks the loopback listener for an HTTP reply. It validates
+up to 1 MiB of rules. If the file is larger, use `nashkan list` locally.
+Disabled subdomain rules can be intentional exceptions. Review rule
+precedence in [Manage domain rules and exceptions](rules.md).
+
+The report uses the running service's last helper and publication state.
+The helper can report a competing system proxy, a different active login,
+or a failure to publish its proxy auto-configuration (PAC). An installed
+agent file alone only confirms that the file exists. With a foreground
+proxy, check the browser profile or the foreground command's output.
+
+Doctor reads local state and contacts the loopback proxy. It omits rule
+names, local paths, IP addresses, and raw system errors. Run `nashkan status`
+locally for the original service and discovery messages. Use the same
+`-rules PATH` before `status` if you selected a custom file. Doctor can see
+that the proxy has an interface and DNS configuration. Use
+[Verify the browser route](#verify-the-browser-route) to check which path
+a browser takes. That test makes external requests with the VPN connected.
+
 ## Check the service
 
 `nashkan status` prints one of these states and, if there is one, a

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -137,14 +138,19 @@ func writeJSON(w http.ResponseWriter, statusCode int, value any) {
 }
 
 func QueryStatus(ctx context.Context, rulesPath string) (Status, error) {
-	return doControl(ctx, rulesPath, http.MethodGet, "/status")
+	return doControl(ctx, rulesPath, http.MethodGet, "/status", 0)
+}
+
+// QueryStatusLimited bounds the diagnostic response without changing status callers.
+func QueryStatusLimited(ctx context.Context, rulesPath string) (Status, error) {
+	return doControl(ctx, rulesPath, http.MethodGet, "/status", 64<<10)
 }
 
 func RequestReload(ctx context.Context, rulesPath string) (Status, error) {
-	return doControl(ctx, rulesPath, http.MethodPost, "/reload")
+	return doControl(ctx, rulesPath, http.MethodPost, "/reload", 0)
 }
 
-func doControl(ctx context.Context, rulesPath, method, path string) (Status, error) {
+func doControl(ctx context.Context, rulesPath, method, path string, limit int64) (Status, error) {
 	sockPath, err := ControlSocketPath(rulesPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -152,10 +158,14 @@ func doControl(ctx context.Context, rulesPath, method, path string) (Status, err
 		}
 		return Status{}, err
 	}
-	return requestControl(ctx, sockPath, method, path)
+	return requestControlLimited(ctx, sockPath, method, path, limit)
 }
 
 func requestControl(ctx context.Context, sockPath, method, path string) (Status, error) {
+	return requestControlLimited(ctx, sockPath, method, path, 0)
+}
+
+func requestControlLimited(ctx context.Context, sockPath, method, path string, limit int64) (Status, error) {
 	dir := filepath.Dir(sockPath)
 	info, err := inspectControlDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -191,7 +201,11 @@ func requestControl(ctx context.Context, sockPath, method, path string) (Status,
 	defer resp.Body.Close()
 
 	var st Status
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+	var body io.Reader = resp.Body
+	if limit > 0 {
+		body = io.LimitReader(body, limit)
+	}
+	if err := json.NewDecoder(body).Decode(&st); err != nil {
 		return Status{}, fmt.Errorf("decode proxy %s response: %w", path, err)
 	}
 	if resp.StatusCode == http.StatusUnprocessableEntity && st.LastError != "" {
