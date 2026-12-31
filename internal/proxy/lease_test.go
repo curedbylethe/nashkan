@@ -212,11 +212,17 @@ func TestHelperClosesUnwantedDescriptors(t *testing.T) {
 	path := startHelper(t, uid, &fakePublisher{})
 	count := func() int {
 		t.Helper()
-		entries, err := os.ReadDir("/dev/fd")
+		dir, err := os.Open("/dev/fd")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(entries)
+		defer dir.Close()
+		// On Darwin a descriptor may close before os.ReadDir can stat its entry.
+		names, err := dir.Readdirnames(-1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(names)
 	}
 	many := make([]int, 250)
 	for i := range many {

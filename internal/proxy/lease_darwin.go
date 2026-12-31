@@ -208,7 +208,8 @@ func readMessage(conn *net.UnixConn, data []byte) (int, []int, error) {
 	control := make([]byte, 4096)
 	n, controlled, _, _, err := conn.ReadMsgUnix(data, control)
 	if err != nil {
-		return n, nil, err
+		// ReadMsgUnix can return -1 on Darwin. An io.Reader must return a nonnegative count.
+		return max(n, 0), nil, err
 	}
 	messages, err := syscall.ParseSocketControlMessage(control[:controlled])
 	var received []int
