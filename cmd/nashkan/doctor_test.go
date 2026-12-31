@@ -35,6 +35,8 @@ func TestDoctorReports(t *testing.T) {
 		wantName  string
 		wantLevel string
 		noProbe   bool
+		custom    bool
+		wantFix   string
 	}{
 		{name: "healthy", wantText: "PASS  Physical network: The proxy has an interface and DNS configuration", wantName: "Physical network", wantLevel: "pass"},
 		{name: "degraded", change: func(st *proxy.Status) { st.PortChanged = true }, wantText: "WARN  Proxy port:", wantName: "Proxy port", wantLevel: "warn"},
@@ -42,6 +44,9 @@ func TestDoctorReports(t *testing.T) {
 		{name: "listener failed", listenErr: errors.New("private-listener-error"), wantCode: 1, wantText: "FAIL  Loopback listener:", wantName: "Loopback listener", wantLevel: "fail"},
 		{name: "stale rules", change: func(st *proxy.Status) { st.LastError = "private.example could not be loaded" }, wantCode: 1, wantText: "FAIL  Rule synchronization:", wantName: "Rule synchronization", wantLevel: "fail"},
 		{name: "network failed", change: func(st *proxy.Status) { st.NetworkError = "private Wi-Fi: 192.0.2.101 is unsuitable" }, wantCode: 1, wantText: "FAIL  Physical network:", wantName: "Physical network", wantLevel: "fail"},
+		{name: "custom network failed", custom: true, change: func(st *proxy.Status) {
+			st.State, st.NetworkError = "", "private Wi-Fi cannot be configured"
+		}, wantCode: 1, wantText: "FAIL  Physical network:", wantName: "Physical network", wantLevel: "fail", wantFix: "nashkan -rules PATH status"},
 		{name: "system conflict", change: func(st *proxy.Status) {
 			st.State, st.StateReason = proxy.StateSaved, "another macOS proxy, PAC or auto-discovery configuration is active"
 		}, wantCode: 1, wantText: "FAIL  macOS proxy setting: Another macOS proxy", wantName: "macOS proxy setting", wantLevel: "fail"},
@@ -58,7 +63,7 @@ func TestDoctorReports(t *testing.T) {
 				tc.change(&st)
 			}
 			collect := func() *doctorReport {
-				return collectDoctor(domainrules.Store{Path: path, CreateDir: true}, doctorChecks{
+				return collectDoctor(domainrules.Store{Path: path, CreateDir: !tc.custom}, doctorChecks{
 					status: func(ctx context.Context, gotPath string) (proxy.Status, error) {
 						if _, ok := ctx.Deadline(); !ok || gotPath != path {
 							t.Fatal("doctor must query the selected file with a deadline")
@@ -84,6 +89,9 @@ func TestDoctorReports(t *testing.T) {
 					if strings.Contains(out.String(), private) {
 						t.Errorf("report contains %q: %s", private, &out)
 					}
+				}
+				if tc.wantFix != "" && !strings.Contains(out.String(), tc.wantFix) {
+					t.Errorf("missing remediation command %q in %s", tc.wantFix, &out)
 				}
 				if args == nil {
 					if !strings.Contains(out.String(), tc.wantText) || !strings.Contains(out.String(), "Summary:") {
@@ -152,6 +160,14 @@ func TestDoctorStopsAtRulesFailure(t *testing.T) {
 				t.Fatalf("code = %d, output = %q", code, &out)
 			}
 		})
+	}
+}
+
+func TestDoctorRejectsEmptyRulesFlag(t *testing.T) {
+	var out, errOut bytes.Buffer
+	args := []string{"-rules", "", "doctor", "--json"}
+	if code := run(args, &out, &errOut); code != 2 || out.Len() != 0 || !strings.Contains(errOut.String(), "-rules requires a nonempty path") {
+		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, &out, &errOut)
 	}
 }
 

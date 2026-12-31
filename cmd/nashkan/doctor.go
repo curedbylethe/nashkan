@@ -132,6 +132,10 @@ func collectDoctor(store domainrules.Store, checks doctorChecks) *doctorReport {
 	}
 
 	d.Section("Local proxy")
+	statusCommand := "nashkan status"
+	if !store.CreateDir {
+		statusCommand = "nashkan -rules PATH status"
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	st, err := checks.status(ctx, store.Path)
 	cancel()
@@ -141,7 +145,7 @@ func collectDoctor(store domainrules.Store, checks doctorChecks) *doctorReport {
 	}
 	if err != nil || st.RulesDigest == "" {
 		d.unknown("Proxy control", "The control socket did not return usable status").
-			Fix("Run nashkan status locally for the error. If the proxy is unresponsive, restart it using its usual startup command.")
+			Fix("Run " + statusCommand + " locally for the error. If the proxy is unresponsive, restart it using its usual startup command.")
 		return d
 	}
 
@@ -151,7 +155,7 @@ func collectDoctor(store domainrules.Store, checks doctorChecks) *doctorReport {
 		d.Pass("Rule synchronization", "The running proxy has the saved rules")
 	} else {
 		d.Fail("Rule synchronization", "The proxy has not confirmed the current rules").
-			Fix("Wait briefly and rerun doctor. If it persists, run nashkan status locally for the reload error.")
+			Fix("Wait briefly and rerun doctor. If it persists, run " + statusCommand + " locally for the reload error.")
 	}
 	if err := checks.listener(st.Address); err != nil {
 		d.Fail("Loopback listener", "The reported proxy listener did not answer").
@@ -165,7 +169,7 @@ func collectDoctor(store domainrules.Store, checks doctorChecks) *doctorReport {
 	}
 
 	if inSync {
-		reportDoctorRouting(d, st)
+		reportDoctorRouting(d, st, statusCommand)
 	}
 	return d
 }
@@ -187,7 +191,7 @@ func reportMissingProxy(d *doctorReport, defaultRules bool, checks doctorChecks)
 	}
 }
 
-func reportDoctorRouting(d *doctorReport, st proxy.Status) {
+func reportDoctorRouting(d *doctorReport, st proxy.Status, statusCommand string) {
 	d.Section("Routing")
 	switch st.State {
 	case proxy.StateApplied:
@@ -201,13 +205,13 @@ func reportDoctorRouting(d *doctorReport, st proxy.Status) {
 				Fix("Wait about 10 seconds and rerun doctor. If it persists, run nashkan setup from your login account.")
 		}
 	case proxy.StateSaved:
-		reportDoctorPause(d, st.StateReason)
+		reportDoctorPause(d, st.StateReason, statusCommand)
 	case "":
 		d.Info("macOS proxy setting", "The proxy did not report background-service state").
 			Detail("For serve, check that your browser profile uses this proxy. For system, check the foreground command's output.")
 	default:
 		d.unknown("macOS proxy setting", "The service reported an unfamiliar state").
-			Fix("Run nashkan status locally for details.")
+			Fix("Run " + statusCommand + " locally for details.")
 	}
 
 	if st.EnabledCount == 0 {
@@ -216,16 +220,16 @@ func reportDoctorRouting(d *doctorReport, st proxy.Status) {
 	switch {
 	case st.NetworkError != "":
 		d.Fail("Physical network", "The proxy could not configure a physical interface and DNS").
-			Fix("Connect Wi-Fi or Ethernet and check its DNS settings. Run nashkan status locally for the network error.")
+			Fix("Connect Wi-Fi or Ethernet and check its DNS settings. Run " + statusCommand + " locally for the network error.")
 	case st.Network != "":
 		d.Pass("Physical network", "The proxy has an interface and DNS configuration")
 	default:
 		d.unknown("Physical network", "The proxy did not report an interface or a discovery error").
-			Fix("Wait for discovery, then rerun doctor or run nashkan status locally.")
+			Fix("Wait for discovery, then rerun doctor or run " + statusCommand + " locally.")
 	}
 }
 
-func reportDoctorPause(d *doctorReport, reason string) {
+func reportDoctorPause(d *doctorReport, reason, statusCommand string) {
 	const name = "macOS proxy setting"
 	switch reason {
 	case "no site is enabled":
@@ -238,6 +242,6 @@ func reportDoctorPause(d *doctorReport, reason string) {
 			Fix("Switch to the account that ran nashkan setup.")
 	default:
 		d.Fail(name, "The service reports that the PAC is not applied").
-			Fix("Wait briefly and rerun doctor. If it persists, run nashkan status locally for the reason.")
+			Fix("Wait briefly and rerun doctor. If it persists, run " + statusCommand + " locally for the reason.")
 	}
 }

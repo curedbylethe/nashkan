@@ -61,6 +61,9 @@ message, and any details or fixes.
 | `2` | Invalid arguments or the report could not be written. |
 | `3` | A check was indeterminate and no check failed. Follow the advice on the skipped check. |
 
+If a downstream command closes a pipe early, macOS can terminate doctor
+with `SIGPIPE`. Shells commonly report exit status `141` in this case.
+
 Doctor validates saved rules, compares them with the running proxy's
 snapshot, and asks the loopback listener for an HTTP reply. It validates
 up to 1 MiB of rules. If the file is larger, use `nashkan list` locally.
@@ -75,7 +78,8 @@ proxy, check the browser profile or the foreground command's output.
 
 Doctor reads local state and contacts the loopback proxy. It omits rule
 names, local paths, IP addresses, and raw system errors. Run `nashkan status`
-locally for the original service and discovery messages. Doctor can see
+locally for the original service and discovery messages. Use the same
+`-rules PATH` before `status` if you selected a custom file. Doctor can see
 that the proxy has an interface and DNS configuration. Use
 [Verify the browser route](#verify-the-browser-route) to check which path
 a browser takes. That test makes external requests with the VPN connected.

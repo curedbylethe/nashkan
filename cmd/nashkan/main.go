@@ -81,6 +81,14 @@ func run(args []string, out, errOut io.Writer) int {
 		return runThroughProxy(*path, flags.Args()[1:], errOut)
 	}
 	if command == "doctor" {
+		emptyRules := false
+		flags.Visit(func(f *flag.Flag) {
+			emptyRules = emptyRules || f.Name == "rules" && *path == ""
+		})
+		if emptyRules {
+			fmt.Fprintln(errOut, "nashkan: -rules requires a nonempty path")
+			return 2
+		}
 		store := domainrules.Store{Path: *path, CreateDir: *path == defaultPath && pathErr == nil}
 		return runDoctor(store, flags.Args()[1:], out, errOut)
 	}
