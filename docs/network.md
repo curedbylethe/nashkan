@@ -4,8 +4,10 @@ The background service, `nashkan serve` and `nashkan system` use the first
 connected Wi-Fi, Ethernet or USB network in macOS service order with a usable
 address, a router and suitable DNS servers. Automatic discovery excludes VPNs and places demoted services after
 other candidates. If the highest-ranked candidates tie, choose one with
-`-interface` in a foreground command. Use `nashkan status` to see the chosen
-network, the reason for the choice and the available address families.
+`-interface` in a foreground command. Run `nashkan doctor` to check whether
+the proxy has a physical network and DNS configuration. Use `nashkan status`
+locally to see the chosen network, the reason for the choice and the available
+address families.
 
 New selected connections follow network changes without a restart. A tunnel
 closes when its local address is gone. If there is no usable network, selected

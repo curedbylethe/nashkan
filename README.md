@@ -7,7 +7,7 @@ route.
 
 ## Get started
 
-On macOS, install Go 1.24 or later and the Xcode Command Line Tools. Install
+On macOS, install Go 1.25.0 or later and the Xcode Command Line Tools. Install
 Nashkan with CGO enabled.
 
 ```sh
@@ -28,13 +28,15 @@ physical network's public IP address. [Check what a rule covers](docs/rules.md#k
 nashkan add example.com
 nashkan list
 nashkan setup
-nashkan status
+nashkan doctor
 ```
 
 Run setup from your own account. It can ask for an administrator password to
 install the helper that sets the macOS proxy. If you already use a system
-proxy, use an [isolated browser profile](docs/browser-profiles.md). When status
-shows `Applied to macOS`, open the site in a new browser window.
+proxy, use an [isolated browser profile](docs/browser-profiles.md). When the
+doctor report says the service published the PAC, open the site in a new
+browser window. [Read the doctor report](docs/service.md#diagnose-local-problems)
+if a check fails.
 [Verify which route the browser uses](docs/service.md#verify-the-browser-route)
 by comparing the public IP address with and without a test rule enabled.
 

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/netip"
@@ -13,7 +14,18 @@ import (
 	"syscall"
 )
 
+var ErrRulesTooLarge = errors.New("rules exceed the read limit")
+
 func Read(path string) (map[string]bool, error) {
+	return read(path, 0)
+}
+
+// ReadLimited applies the normal validation within the caller's diagnostic budget.
+func ReadLimited(path string, limit int64) (map[string]bool, error) {
+	return read(path, limit)
+}
+
+func read(path string, limit int64) (map[string]bool, error) {
 	// A rules path may be replaced by a FIFO before it is opened.
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -27,9 +39,16 @@ func Read(path string) (map[string]bool, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%q must be a regular file", path)
 	}
-	data, err := io.ReadAll(file)
+	var reader io.Reader = file
+	if limit > 0 {
+		reader = io.LimitReader(file, limit+1)
+	}
+	data, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, err
+	}
+	if limit > 0 && int64(len(data)) > limit {
+		return nil, ErrRulesTooLarge
 	}
 	var raw map[string]*bool
 	if err := json.Unmarshal(data, &raw); err != nil {

@@ -1,12 +1,13 @@
 module github.com/curedbylethe/nashkan
 
-go 1.24
+go 1.25.0
 
 require (
+	github.com/curedbylethe/go-doctor v0.1.0
 	github.com/gdamore/tcell/v2 v2.8.1
 	github.com/rivo/tview v0.42.0
-	golang.org/x/sys v0.29.0
-	golang.org/x/term v0.28.0
+	golang.org/x/sys v0.47.0
+	golang.org/x/term v0.45.0
 )
 
 require (

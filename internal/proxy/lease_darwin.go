@@ -281,6 +281,15 @@ func checkHosts(hosts, except []string) (hostRules, error) {
 	return rules, nil
 }
 
+// ProbeLoopback checks for a reply without sending a destination or opening a tunnel.
+func ProbeLoopback(address string) error {
+	endpoint, err := netip.ParseAddrPort(address)
+	if err != nil || endpoint.Addr() != netip.AddrFrom4([4]byte{127, 0, 0, 1}) || endpoint.Port() == 0 {
+		return errors.New("expected a local Nashkan proxy address")
+	}
+	return probe(endpoint.String())
+}
+
 // probe gets any answer from the proxy. A stopped process still accepts connections.
 func probe(address string) error {
 	conn, err := net.DialTimeout("tcp4", address, probeTimeout)
